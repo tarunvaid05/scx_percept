@@ -15,6 +15,7 @@
 #include "scx_percept.h"
 #include "detector.h"
 #include "budget.h"
+#include "guard.h"
 
 char _license[] SEC("license") = "GPL";
 
@@ -347,8 +348,16 @@ void BPF_STRUCT_OPS(percept_stopping, struct task_struct *p, bool runnable)
 	u64 used = slice > p->scx.slice ? slice - p->scx.slice : 0;
 	u64 weight = p->scx.weight;
 
-	if (tctx && tctx->cls == CLASS_PERCEPTIBLE)
-		weight *= cfg.weight_boost;
+	if (tctx && tctx->cls == CLASS_PERCEPTIBLE) {
+		u8 was = tctx->cpu_bound;
+
+		/* CPU-bound guard: consecutive exhausted slices flag the task. */
+		if (guard_update(&tctx->full_slices, &tctx->cpu_bound,
+				 p->scx.slice == 0, cfg.guard_slices) && !was)
+			__sync_fetch_and_add(&stats.nr_guard_flagged, 1);
+		if (!tctx->cpu_bound)
+			weight *= cfg.weight_boost;
+	}
 	if (!weight)
 		weight = 1;
 	/* Charge execution time scaled by inverse weight. */
