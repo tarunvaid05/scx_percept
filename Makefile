@@ -54,6 +54,10 @@ test: $(TEST_BINS)
 		echo "== $$t"; \
 		if ! ./$$t; then status=1; fi; \
 	done; \
+	for t in $(wildcard tests/test_*.py); do \
+		echo "== $$t"; \
+		if ! python3 $$t 2>&1 | tail -1; then status=1; fi; \
+	done; \
 	[ -n "$(TEST_BINS)" ] || echo "no tests yet"; \
 	exit $$status
 

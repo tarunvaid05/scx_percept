@@ -33,7 +33,25 @@ static const char help_fmt[] =
 "  -t, --trace          bpf_printk every enqueue (read /sys/kernel/tracing/trace_pipe)\n"
 "  -m, --mark-pid PID   Mark process PID as PERCEPTIBLE (refreshed every second)\n"
 "  -v, --verbose        Print libbpf debug messages\n"
-"  -h, --help           Display this help and exit\n";
+"  -h, --help           Display this help and exit\n"
+"\n"
+"Tuning (defaults from the design spec):\n"
+"      --t-hi-us US       p95 wait that counts as pressure (2000)\n"
+"      --t-lo-us US       p95 wait that counts as calm (500)\n"
+"      --n-hi N           windows above t-hi before PRESSURE (3)\n"
+"      --n-lo N           windows below t-lo before NORMAL (20)\n"
+"      --window-us US     detector window (10000)\n"
+"      --budget-pct PCT   background CPU share under PRESSURE (25)\n"
+"      --floor-ms MS      background progress floor (50)\n"
+"      --guard-slices N   exhausted slices before CPU-bound flag (8)\n"
+"      --weight-boost X   perceptible weight multiplier (4)\n"
+"      --slice-percept-us US / --slice-bg-us US / --slice-bg-pressure-us US\n"
+"      --no-infra-list    ablation: ignore the static INFRA comm list\n";
+
+enum {
+	OPT_T_HI = 256, OPT_T_LO, OPT_N_HI, OPT_N_LO, OPT_WINDOW, OPT_BUDGET,
+	OPT_FLOOR, OPT_GUARD, OPT_BOOST, OPT_SL_P, OPT_SL_BG, OPT_SL_BGP, OPT_NO_INFRA,
+};
 
 static bool verbose;
 static __u32 mark_pid;
@@ -180,11 +198,25 @@ int main(int argc, char **argv)
 		{ "mark-pid", required_argument, NULL, 'm' },
 		{ "dry-run", no_argument, NULL, 'n' },
 		{ "trace", no_argument, NULL, 't' },
+		{ "t-hi-us", required_argument, NULL, OPT_T_HI },
+		{ "t-lo-us", required_argument, NULL, OPT_T_LO },
+		{ "n-hi", required_argument, NULL, OPT_N_HI },
+		{ "n-lo", required_argument, NULL, OPT_N_LO },
+		{ "window-us", required_argument, NULL, OPT_WINDOW },
+		{ "budget-pct", required_argument, NULL, OPT_BUDGET },
+		{ "floor-ms", required_argument, NULL, OPT_FLOOR },
+		{ "guard-slices", required_argument, NULL, OPT_GUARD },
+		{ "weight-boost", required_argument, NULL, OPT_BOOST },
+		{ "slice-percept-us", required_argument, NULL, OPT_SL_P },
+		{ "slice-bg-us", required_argument, NULL, OPT_SL_BG },
+		{ "slice-bg-pressure-us", required_argument, NULL, OPT_SL_BGP },
+		{ "no-infra-list", no_argument, NULL, OPT_NO_INFRA },
 		{ "help", no_argument, NULL, 'h' },
 		{ NULL, 0, NULL, 0 },
 	};
 	struct scx_percept *skel;
 	struct bpf_link *link;
+	struct percept_cfg *c;
 	__u64 ecode;
 	int opt;
 
@@ -195,6 +227,7 @@ int main(int argc, char **argv)
 restart:
 	optind = 1;
 	skel = SCX_OPS_OPEN(percept_ops, scx_percept);
+	c = &skel->data->cfg;
 
 	while ((opt = getopt_long(argc, argv, "vm:nth", long_opts, NULL)) != -1) {
 		switch (opt) {
@@ -210,6 +243,19 @@ restart:
 		case 't':
 			skel->rodata->trace_enqueue = true;
 			break;
+		case OPT_T_HI:	c->t_hi_ns = strtoull(optarg, NULL, 10) * 1000; break;
+		case OPT_T_LO:	c->t_lo_ns = strtoull(optarg, NULL, 10) * 1000; break;
+		case OPT_N_HI:	c->n_hi = strtoul(optarg, NULL, 10); break;
+		case OPT_N_LO:	c->n_lo = strtoul(optarg, NULL, 10); break;
+		case OPT_WINDOW: c->window_ns = strtoull(optarg, NULL, 10) * 1000; break;
+		case OPT_BUDGET: c->budget_pct = strtoul(optarg, NULL, 10); break;
+		case OPT_FLOOR:	c->floor_ns = strtoull(optarg, NULL, 10) * 1000000; break;
+		case OPT_GUARD:	c->guard_slices = strtoul(optarg, NULL, 10); break;
+		case OPT_BOOST:	c->weight_boost = strtoul(optarg, NULL, 10); break;
+		case OPT_SL_P:	c->slice_percept_ns = strtoull(optarg, NULL, 10) * 1000; break;
+		case OPT_SL_BG:	c->slice_bg_ns = strtoull(optarg, NULL, 10) * 1000; break;
+		case OPT_SL_BGP: c->slice_bg_pressure_ns = strtoull(optarg, NULL, 10) * 1000; break;
+		case OPT_NO_INFRA: skel->rodata->no_infra_list = true; break;
 		default:
 			fprintf(stderr, help_fmt, basename(argv[0]));
 			scx_percept__destroy(skel);
@@ -217,6 +263,17 @@ restart:
 		}
 	}
 
+	if (!c->n_hi || !c->n_lo || !c->window_ns || !c->weight_boost || c->budget_pct > 100 ||
+	    !c->slice_percept_ns || !c->slice_bg_ns || !c->slice_bg_pressure_ns) {
+		fprintf(stderr, "invalid tuning value (zero or budget > 100)\n");
+		scx_percept__destroy(skel);
+		return 1;
+	}
+	if (verbose)
+		fprintf(stderr, "cfg: t_hi=%lluus t_lo=%lluus n_hi=%u n_lo=%u window=%lluus budget=%u%% floor=%llums guard=%u boost=%u\n",
+			(unsigned long long)c->t_hi_ns / 1000, (unsigned long long)c->t_lo_ns / 1000,
+			c->n_hi, c->n_lo, (unsigned long long)c->window_ns / 1000, c->budget_pct,
+			(unsigned long long)c->floor_ns / 1000000, c->guard_slices, c->weight_boost);
 	if (!dry_run)
 		SCX_OPS_LOAD(skel, percept_ops, scx_percept, uei);
 	ecode = run(skel, &link);

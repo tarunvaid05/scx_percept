@@ -49,6 +49,7 @@ struct {
 	__type(value, struct window_timer);
 } window_timer_map SEC(".maps");
 const volatile bool trace_enqueue;	/* --trace: bpf_printk per enqueue */
+const volatile bool no_infra_list;	/* --no-infra-list: ablation */
 
 /* tgid -> class, written by userspace (focus/audio pollers, --mark-pid). */
 struct {
@@ -164,6 +165,10 @@ static void refresh_infra(struct task_struct *p, struct task_ctx *tctx)
 {
 	char comm[PERCEPT_COMM_LEN];
 
+	if (no_infra_list) {
+		tctx->infra = 0;
+		return;
+	}
 	if (bpf_probe_read_kernel_str(comm, sizeof(comm), p->comm) < 0)
 		return;
 	tctx->infra = is_infra_comm(comm);
