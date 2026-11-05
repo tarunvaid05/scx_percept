@@ -19,6 +19,16 @@ else
   git -C "$ROOT/third_party/scx" rev-parse HEAD > "$ROOT/scripts/SCX_COMMIT"
 fi
 
+echo "== libbpf (static, pinned; bpftool skeletons need >= 1.5, distro has 1.3)"
+LIBBPF_TAG=v1.7.0
+if [ ! -d "$ROOT/third_party/libbpf/.git" ]; then
+  git clone -q --depth 1 --branch "$LIBBPF_TAG" https://github.com/libbpf/libbpf.git "$ROOT/third_party/libbpf"
+fi
+if [ ! -f "$ROOT/third_party/libbpf/dest/lib/libbpf.a" ]; then
+  make -s -C "$ROOT/third_party/libbpf/src" BUILD_STATIC_ONLY=1 \
+    OBJDIR="$ROOT/third_party/libbpf/build" DESTDIR="$ROOT/third_party/libbpf/dest" PREFIX=/ LIBDIR=/lib install
+fi
+
 echo "== vmlinux.h"
 mkdir -p "$ROOT/build"
 bpftool btf dump file /sys/kernel/btf/vmlinux format c > "$ROOT/build/vmlinux.h"
@@ -34,6 +44,7 @@ echo "== checks"
 fail=0
 for t in clang bpftool bpftrace stress-ng; do command -v "$t" >/dev/null || { echo "missing: $t"; fail=1; }; done
 [ -f /usr/include/bpf/libbpf.h ] || { echo "missing: libbpf-dev"; fail=1; }
+[ -f "$ROOT/third_party/libbpf/dest/lib/libbpf.a" ] || { echo "missing: vendored libbpf"; fail=1; }
 [ -f /usr/include/jansson.h ] || { echo "missing: libjansson-dev"; fail=1; }
 [ -d "$ROOT/third_party/scx/scheds/include/scx" ] || { echo "missing: scx headers"; fail=1; }
 grep -q CONFIG_SCHED_CLASS_EXT=y "/boot/config-$(uname -r)" || { echo "kernel lacks CONFIG_SCHED_CLASS_EXT"; fail=1; }

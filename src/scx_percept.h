@@ -1,0 +1,86 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * scx_percept: shared definitions for the BPF scheduler and the userspace
+ * loader. Must compile in both worlds: no includes beyond fixed-width
+ * integer types.
+ */
+#ifndef __SCX_PERCEPT_H
+#define __SCX_PERCEPT_H
+
+#ifndef __VMLINUX_H__
+#include <linux/types.h>
+#endif
+
+enum percept_class {
+	CLASS_BACKGROUND = 0,
+	CLASS_PERCEPTIBLE = 1,
+};
+
+enum percept_state {
+	STATE_NORMAL = 0,
+	STATE_PRESSURE = 1,
+};
+
+/* value of class_map, key = tgid */
+struct class_entry {
+	__u32 cls;
+	__u64 set_ns;
+};
+
+struct percept_cfg {
+	__u64 slice_percept_ns;
+	__u64 slice_bg_ns;
+	__u64 slice_bg_pressure_ns;
+	__u32 weight_boost;
+	__u64 t_hi_ns;
+	__u64 t_lo_ns;
+	__u32 n_hi;
+	__u32 n_lo;
+	__u64 window_ns;
+	__u32 budget_pct;
+	__u64 floor_ns;
+	__u64 stale_ns;
+	__u32 guard_slices;
+};
+
+struct percept_stats {
+	__u64 nr_enq_percept;
+	__u64 nr_enq_bg;
+	__u64 nr_transitions;
+	__u64 state;
+	__u64 nr_guard_flagged;
+	__u64 nr_budget_deferred;
+};
+
+/* Defaults from the design spec. */
+#define DEF_SLICE_PERCEPT_NS		1000000ULL	/* 1 ms */
+#define DEF_SLICE_BG_NS			10000000ULL	/* 10 ms */
+#define DEF_SLICE_BG_PRESSURE_NS	20000000ULL	/* 20 ms */
+#define DEF_WEIGHT_BOOST		4U
+#define DEF_T_HI_NS			2000000ULL	/* 2 ms */
+#define DEF_T_LO_NS			500000ULL	/* 0.5 ms */
+#define DEF_N_HI			3U
+#define DEF_N_LO			20U
+#define DEF_WINDOW_NS			10000000ULL	/* 10 ms */
+#define DEF_BUDGET_PCT			25U
+#define DEF_FLOOR_NS			50000000ULL	/* 50 ms */
+#define DEF_STALE_NS			5000000000ULL	/* 5 s */
+#define DEF_GUARD_SLICES		8U
+
+#define PERCEPT_CFG_DEFAULTS {						\
+	.slice_percept_ns = DEF_SLICE_PERCEPT_NS,			\
+	.slice_bg_ns = DEF_SLICE_BG_NS,					\
+	.slice_bg_pressure_ns = DEF_SLICE_BG_PRESSURE_NS,		\
+	.weight_boost = DEF_WEIGHT_BOOST,				\
+	.t_hi_ns = DEF_T_HI_NS,						\
+	.t_lo_ns = DEF_T_LO_NS,						\
+	.n_hi = DEF_N_HI,						\
+	.n_lo = DEF_N_LO,						\
+	.window_ns = DEF_WINDOW_NS,					\
+	.budget_pct = DEF_BUDGET_PCT,					\
+	.floor_ns = DEF_FLOOR_NS,					\
+	.stale_ns = DEF_STALE_NS,					\
+	.guard_slices = DEF_GUARD_SLICES,				\
+}
+
+#endif /* __SCX_PERCEPT_H */
