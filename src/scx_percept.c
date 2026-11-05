@@ -26,9 +26,10 @@
 static const char help_fmt[] =
 "scx_percept: perceptibility-aware sched_ext scheduler.\n"
 "\n"
-"Usage: %s [--verbose] [--mark-pid PID] [--dry-run]\n"
+"Usage: %s [--verbose] [--mark-pid PID] [--dry-run] [--trace]\n"
 "\n"
 "  -n, --dry-run        Poll signals and print the perceptible set; do not load BPF\n"
+"  -t, --trace          bpf_printk every enqueue (read /sys/kernel/tracing/trace_pipe)\n"
 "  -m, --mark-pid PID   Mark process PID as PERCEPTIBLE (refreshed every second)\n"
 "  -v, --verbose        Print libbpf debug messages\n"
 "  -h, --help           Display this help and exit\n";
@@ -175,6 +176,7 @@ int main(int argc, char **argv)
 		{ "verbose", no_argument, NULL, 'v' },
 		{ "mark-pid", required_argument, NULL, 'm' },
 		{ "dry-run", no_argument, NULL, 'n' },
+		{ "trace", no_argument, NULL, 't' },
 		{ "help", no_argument, NULL, 'h' },
 		{ NULL, 0, NULL, 0 },
 	};
@@ -191,7 +193,7 @@ restart:
 	optind = 1;
 	skel = SCX_OPS_OPEN(percept_ops, scx_percept);
 
-	while ((opt = getopt_long(argc, argv, "vm:nh", long_opts, NULL)) != -1) {
+	while ((opt = getopt_long(argc, argv, "vm:nth", long_opts, NULL)) != -1) {
 		switch (opt) {
 		case 'v':
 			verbose = true;
@@ -201,6 +203,9 @@ restart:
 			break;
 		case 'n':
 			dry_run = true;
+			break;
+		case 't':
+			skel->rodata->trace_enqueue = true;
 			break;
 		default:
 			fprintf(stderr, help_fmt, basename(argv[0]));

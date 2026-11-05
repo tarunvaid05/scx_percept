@@ -2,8 +2,9 @@
 /*
  * scx_percept: perceptibility-aware sched_ext scheduler.
  *
- * Task 1 skeleton: a single shared FIFO DSQ, no policy yet. Structure follows
- * the kernel's tools/sched_ext/scx_simple.bpf.c.
+ * NORMAL state: one shared vtime-ordered DSQ. Perceptible tasks get a short
+ * slice (1 ms) and a weight boost (4x); background tasks a long slice (10 ms).
+ * Structure follows the kernel's tools/sched_ext/scx_simple.bpf.c.
  */
 #include <scx/common.bpf.h>
 #include "scx_percept.h"
@@ -21,6 +22,9 @@ UEI_DEFINE(uei);
 struct percept_cfg cfg = PERCEPT_CFG_DEFAULTS;
 struct percept_stats stats;
 
+static u64 vtime_now;
+const volatile bool trace_enqueue;	/* --trace: bpf_printk per enqueue */
+
 /* tgid -> class, written by userspace (focus/audio pollers, --mark-pid). */
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
@@ -31,6 +35,7 @@ struct {
 
 struct task_ctx {
 	u32	cls;		/* class at last enqueue */
+	u64	slice_ns;	/* slice handed out at last enqueue */
 	u64	enq_ns;		/* last enqueue timestamp */
 	u32	full_slices;	/* consecutive exhausted slices (guard, Task 8) */
 	u8	cpu_bound;	/* guard flag (Task 8) */
@@ -72,38 +77,92 @@ static u32 task_class(struct task_struct *p)
 	return entry_class(e, bpf_ktime_get_ns(), cfg.stale_ns);
 }
 
+static u64 class_slice(u32 cls)
+{
+	return cls == CLASS_PERCEPTIBLE ? cfg.slice_percept_ns : cfg.slice_bg_ns;
+}
+
+/* Classify @p, remember class and slice in its task_ctx, return the slice. */
+static u64 classify(struct task_struct *p, u32 *cls_out)
+{
+	struct task_ctx *tctx = lookup_task_ctx(p);
+	u32 cls = task_class(p);
+	u64 slice = class_slice(cls);
+
+	if (tctx) {
+		tctx->cls = cls;
+		tctx->slice_ns = slice;
+	}
+	*cls_out = cls;
+	return slice;
+}
+
 s32 BPF_STRUCT_OPS(percept_select_cpu, struct task_struct *p, s32 prev_cpu, u64 wake_flags)
 {
 	bool is_idle = false;
 	s32 cpu;
 
 	cpu = scx_bpf_select_cpu_dfl(p, prev_cpu, wake_flags, &is_idle);
-	if (is_idle)
-		scx_bpf_dsq_insert(p, SCX_DSQ_LOCAL, SCX_SLICE_DFL, 0);
+	if (is_idle) {
+		u32 cls;
+		u64 slice = classify(p, &cls);
+
+		scx_bpf_dsq_insert(p, SCX_DSQ_LOCAL, slice, 0);
+	}
 
 	return cpu;
 }
 
 void BPF_STRUCT_OPS(percept_enqueue, struct task_struct *p, u64 enq_flags)
 {
-	struct task_ctx *tctx = lookup_task_ctx(p);
-	u32 cls = task_class(p);
+	u32 cls;
+	u64 slice = classify(p, &cls);
+	u64 vtime = p->scx.dsq_vtime;
 
-	/* Temporary (until Task 5): visible proof the callback runs. */
-	bpf_printk("scx_percept enqueue pid=%d", p->pid);
-	if (tctx)
-		tctx->cls = cls;
+	if (trace_enqueue)
+		bpf_printk("scx_percept enqueue pid=%d cls=%u", p->pid, cls);
 	if (cls == CLASS_PERCEPTIBLE)
 		__sync_fetch_and_add(&stats.nr_enq_percept, 1);
 	else
 		__sync_fetch_and_add(&stats.nr_enq_bg, 1);
 
-	scx_bpf_dsq_insert(p, DSQ_SHARED, SCX_SLICE_DFL, enq_flags);
+	/* Limit the credit an idle task can bank to one slice (anti-starvation). */
+	if (time_before(vtime, vtime_now - slice))
+		vtime = vtime_now - slice;
+
+	scx_bpf_dsq_insert_vtime(p, DSQ_SHARED, slice, vtime, enq_flags);
 }
 
 void BPF_STRUCT_OPS(percept_dispatch, s32 cpu, struct task_struct *prev)
 {
 	scx_bpf_dsq_move_to_local(DSQ_SHARED, 0);
+}
+
+void BPF_STRUCT_OPS(percept_running, struct task_struct *p)
+{
+	/* Global vtime only moves forward; racy across CPUs but self-correcting. */
+	if (time_before(vtime_now, p->scx.dsq_vtime))
+		vtime_now = p->scx.dsq_vtime;
+}
+
+void BPF_STRUCT_OPS(percept_stopping, struct task_struct *p, bool runnable)
+{
+	struct task_ctx *tctx = lookup_task_ctx(p);
+	u64 slice = tctx ? tctx->slice_ns : SCX_SLICE_DFL;
+	u64 used = slice > p->scx.slice ? slice - p->scx.slice : 0;
+	u64 weight = p->scx.weight;
+
+	if (tctx && tctx->cls == CLASS_PERCEPTIBLE)
+		weight *= cfg.weight_boost;
+	if (!weight)
+		weight = 1;
+	/* Charge execution time scaled by inverse weight. */
+	p->scx.dsq_vtime += used * 100 / weight;
+}
+
+void BPF_STRUCT_OPS(percept_enable, struct task_struct *p)
+{
+	p->scx.dsq_vtime = vtime_now;
 }
 
 /*
@@ -172,6 +231,9 @@ SCX_OPS_DEFINE(percept_ops,
 	       .select_cpu		= (void *)percept_select_cpu,
 	       .enqueue			= (void *)percept_enqueue,
 	       .dispatch		= (void *)percept_dispatch,
+	       .running			= (void *)percept_running,
+	       .stopping		= (void *)percept_stopping,
+	       .enable			= (void *)percept_enable,
 	       .init_task		= (void *)percept_init_task,
 	       .init			= (void *)percept_init,
 	       .exit			= (void *)percept_exit,
