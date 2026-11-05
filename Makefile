@@ -28,7 +28,7 @@ TEST_BINS := $(patsubst tests/%.c,$(BUILD)/%,$(TEST_SRCS))
 
 .PHONY: all test clean
 
-all: $(BUILD)/scx_percept
+all: $(BUILD)/scx_percept $(BUILD)/fg_probe
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -41,6 +41,9 @@ $(BUILD)/scx_percept.skel.h: $(BUILD)/scx_percept.bpf.o
 
 $(BUILD)/scx_percept: src/scx_percept.c $(HDRS) $(BUILD)/scx_percept.skel.h $(LIB_SRCS) $(LIBBPF_A)
 	$(CC) $(CFLAGS) $(INCLUDES) src/scx_percept.c $(LIB_SRCS) -o $@ $(LDLIBS)
+
+$(BUILD)/fg_probe: eval/fg_probe.c | $(BUILD)
+	$(CC) $(CFLAGS) $< -o $@
 
 $(BUILD)/test_%: tests/test_%.c $(LIB_SRCS) $(HDRS) | $(BUILD)
 	$(CC) $(CFLAGS) $(INCLUDES) $< $(LIB_SRCS) -o $@ $(LDLIBS)
@@ -55,4 +58,4 @@ test: $(TEST_BINS)
 	exit $$status
 
 clean:
-	rm -rf $(BUILD)/scx_percept $(BUILD)/scx_percept.bpf.o $(BUILD)/scx_percept.skel.h $(TEST_BINS)
+	rm -rf $(BUILD)/scx_percept $(BUILD)/fg_probe $(BUILD)/scx_percept.bpf.o $(BUILD)/scx_percept.skel.h $(TEST_BINS)

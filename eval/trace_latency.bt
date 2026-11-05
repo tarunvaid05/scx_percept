@@ -1,0 +1,28 @@
+#!/usr/bin/env bpftrace
+/*
+ * Wakeup-to-switch (runqueue wait) latency for up to 8 processes (tgids),
+ * passed as positional parameters:
+ *   sudo bpftrace eval/trace_latency.bt PID1 [PID2 ... PID8]
+ * Prints one "L <ns>" line per sample; eval/percentiles.py turns the stream
+ * into "pid_set,p50,p95,p99,n". Unused positional parameters are 0 and never
+ * match (pid 0 is the idle task, which is never woken).
+ */
+tracepoint:sched:sched_wakeup,
+tracepoint:sched:sched_wakeup_new
+/ (args->pid != 0) && (pid == $1 || pid == $2 || pid == $3 || pid == $4 ||
+   pid == $5 || pid == $6 || pid == $7 || pid == $8) /
+{
+	@w[args->pid] = nsecs;
+}
+
+tracepoint:sched:sched_switch
+/ @w[args->next_pid] /
+{
+	printf("L %d\n", nsecs - @w[args->next_pid]);
+	delete(@w[args->next_pid]);
+}
+
+END
+{
+	clear(@w);
+}

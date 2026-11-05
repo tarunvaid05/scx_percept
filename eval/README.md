@@ -1,0 +1,50 @@
+# Evaluation harness
+
+Everything here runs as root (bpftrace needs it; so does loading a scheduler).
+
+```
+make                                       # builds build/fg_probe too
+sudo eval/run.sh eevdf   eval/workloads/stress.sh 3
+sudo eval/run.sh nice19  eval/workloads/stress.sh 3
+sudo eval/run.sh percept eval/workloads/stress.sh 3
+sudo eval/run.sh bpfland eval/workloads/stress.sh 3   # needs scx_bpfland, see below
+```
+
+Each run: start `build/fg_probe` (sleep 1 ms, work 100 us), start the
+scheduler (`percept` marks the probe PERCEPTIBLE), start the workload, trace
+the probe's wakeup-to-switch latency for `DURATION` s (default 30), then
+append one row to `eval/results/<date>.csv`:
+
+```
+sched,workload,run,p50,p95,p99,fg_n,bg_throughput,transitions,xruns,tag
+```
+
+- `p50/p95/p99` in microseconds, `fg_n` = samples.
+- `bg_throughput`: stress-ng bogo-ops/s, or loop iterations for
+  `build_loop.sh` / `agent_loop.sh`.
+- `transitions`: NORMAL/PRESSURE transitions reported by scx_percept (0 for others).
+- `xruns`: PipeWire xrun delta from `pw-top` (0 when nothing is playing).
+- `SCX_PERCEPT_ARGS="--t-hi-us 1000"` passes tuning flags; `TAG=...` labels rows.
+
+Workloads: `stress.sh` (2x nproc stress-ng), `build_loop.sh` (parallel cc of
+`src/*.c`), `agent_loop.sh` (bursts of short grep/sort processes).
+
+## scx_bpfland baseline
+
+Needs the Rust toolchain (no sudo):
+
+```
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+source ~/.cargo/env
+cd third_party/scx && cargo build --release -p scx_bpfland
+```
+
+`eval/baselines.sh` looks for `third_party/scx/target/release/scx_bpfland`
+(override with `BPFLAND=/path`).
+
+## Quick check of the tracer
+
+```
+sudo bpftrace eval/trace_latency.bt $$ | head -5          # L <ns> lines
+sudo timeout 5 bpftrace eval/trace_latency.bt $$ | python3 eval/percentiles.py $$
+```
