@@ -1,0 +1,23 @@
+[
+  { "id": 52, "type": "PipeWire:Interface:Node", "version": 3,
+    "info": { "state": "running",
+      "props": { "media.class": "Audio/Sink", "node.name": "alsa_output.pci-0000_03_00.1.hdmi-stereo" } } },
+  { "id": 90, "type": "PipeWire:Interface:Node", "version": 3,
+    "info": { "state": "running",
+      "props": { "media.class": "Stream/Output/Audio", "application.name": "Google Chrome",
+                 "application.process.id": 14797, "node.name": "Google Chrome" } } },
+  { "id": 91, "type": "PipeWire:Interface:Node", "version": 3,
+    "info": { "state": "suspended",
+      "props": { "media.class": "Stream/Output/Audio", "application.name": "Firefox",
+                 "application.process.id": 3333, "node.name": "Firefox" } } },
+  { "id": 92, "type": "PipeWire:Interface:Node", "version": 3,
+    "info": { "state": "running",
+      "props": { "media.class": "Stream/Output/Audio", "application.name": "spotify",
+                 "application.process.id": "2222", "node.name": "spotify" } } },
+  { "id": 93, "type": "PipeWire:Interface:Node", "version": 3,
+    "info": { "state": "running",
+      "props": { "media.class": "Stream/Input/Audio", "application.name": "zoom",
+                 "application.process.id": 4444, "node.name": "zoom" } } },
+  { "id": 94, "type": "PipeWire:Interface:Port", "version": 3,
+    "info": { "props": { "port.name": "output_FL" } } }
+]

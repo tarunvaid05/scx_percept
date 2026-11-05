@@ -1,0 +1,155 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+#include <jansson.h>
+#include "signals.h"
+
+#define FOCUS_CMD "timeout 2 gdbus call --session --dest org.gnome.Shell " \
+		  "--object-path /org/cse506/Focus --method org.cse506.Focus.GetFocused 2>/dev/null"
+#define AUDIO_CMD "timeout 2 pw-dump 2>/dev/null"
+
+int focus_parse(const char *gdbus_out, pid_t *pid)
+{
+	const char *p = gdbus_out;
+	char *end;
+	long v;
+
+	if (!p)
+		return -1;
+	while (isspace((unsigned char)*p))
+		p++;
+	if (*p != '(')
+		return -1;
+	p++;
+	while (isspace((unsigned char)*p))
+		p++;
+	if (!isdigit((unsigned char)*p))
+		return -1;
+	v = strtol(p, &end, 10);
+	if (end == p || *end != ',' || v <= 0)
+		return -1;
+	*pid = (pid_t)v;
+	return 0;
+}
+
+/* Read all of a popen'd command into a malloc'd NUL-terminated buffer. */
+static char *run_capture(const char *cmd)
+{
+	FILE *f = popen(cmd, "r");
+	char *buf = NULL;
+	size_t len = 0, cap = 0;
+
+	if (!f)
+		return NULL;
+	for (;;) {
+		size_t got;
+
+		if (cap - len < 4096) {
+			char *grown = realloc(buf, cap ? cap * 2 : 65536);
+
+			if (!grown)
+				break;
+			buf = grown;
+			cap = cap ? cap * 2 : 65536;
+		}
+		got = fread(buf + len, 1, cap - len - 1, f);
+		if (got == 0)
+			break;
+		len += got;
+	}
+	pclose(f);
+	if (!buf)
+		return NULL;
+	buf[len] = '\0';
+	return buf;
+}
+
+pid_t focus_poll(void)
+{
+	char *out = run_capture(FOCUS_CMD);
+	pid_t pid;
+	int ret;
+
+	if (!out)
+		return -1;
+	ret = focus_parse(out, &pid);
+	free(out);
+	return ret == 0 ? pid : -1;
+}
+
+static int has_pid(const pid_t *out, int n, pid_t pid)
+{
+	for (int i = 0; i < n; i++)
+		if (out[i] == pid)
+			return 1;
+	return 0;
+}
+
+int audio_parse(const char *json, pid_t *out, int max)
+{
+	json_t *root, *node;
+	json_error_t err;
+	size_t idx;
+	int n = 0;
+
+	if (!json || max <= 0)
+		return 0;
+	root = json_loads(json, 0, &err);
+	if (!root)
+		return 0;
+	if (!json_is_array(root)) {
+		json_decref(root);
+		return 0;
+	}
+	json_array_foreach(root, idx, node) {
+		json_t *info, *props, *state, *mclass, *jpid;
+		const char *s;
+		long pid;
+
+		if (!json_is_object(node))
+			continue;
+		info = json_object_get(node, "info");
+		if (!json_is_object(info))
+			continue;
+		state = json_object_get(info, "state");
+		if (!json_is_string(state) || strcmp(json_string_value(state), "running"))
+			continue;
+		props = json_object_get(info, "props");
+		if (!json_is_object(props))
+			continue;
+		mclass = json_object_get(props, "media.class");
+		if (!json_is_string(mclass))
+			continue;
+		s = json_string_value(mclass);
+		if (strncmp(s, "Stream/Output/Audio", strlen("Stream/Output/Audio")))
+			continue;
+		jpid = json_object_get(props, "application.process.id");
+		if (json_is_integer(jpid))
+			pid = (long)json_integer_value(jpid);
+		else if (json_is_string(jpid))
+			pid = strtol(json_string_value(jpid), NULL, 10);
+		else
+			continue;
+		if (pid <= 0 || has_pid(out, n, (pid_t)pid))
+			continue;
+		out[n++] = (pid_t)pid;
+		if (n == max)
+			break;
+	}
+	json_decref(root);
+	return n;
+}
+
+int audio_poll(pid_t *out, int max)
+{
+	char *json = run_capture(AUDIO_CMD);
+	int n;
+
+	if (!json)
+		return 0;
+	n = audio_parse(json, out, max);
+	free(json);
+	return n;
+}

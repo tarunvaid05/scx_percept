@@ -2,8 +2,9 @@
 /*
  * scx_percept userspace loader.
  *
- * Task 1: open/load/attach the BPF scheduler, print stats once a second,
- * detach on SIGINT/SIGTERM. Signal polling (focus, audio) comes in Task 4.
+ * Open/load/attach the BPF scheduler, poll perception signals (focused window
+ * every 100 ms, audio streams every 500 ms), expand them to process trees and
+ * keep class_map in sync. Prints stats once a second; detaches on SIGINT.
  */
 #include <stdio.h>
 #include <errno.h>
@@ -17,19 +18,29 @@
 #include <scx/common.h>
 #include "scx_percept.h"
 #include "classmap.h"
+#include "pidset.h"
+#include "proctree.h"
+#include "signals.h"
 #include "scx_percept.skel.h"
 
 static const char help_fmt[] =
 "scx_percept: perceptibility-aware sched_ext scheduler.\n"
 "\n"
-"Usage: %s [--verbose] [--mark-pid PID]\n"
+"Usage: %s [--verbose] [--mark-pid PID] [--dry-run]\n"
 "\n"
+"  -n, --dry-run        Poll signals and print the perceptible set; do not load BPF\n"
 "  -m, --mark-pid PID   Mark process PID as PERCEPTIBLE (refreshed every second)\n"
 "  -v, --verbose        Print libbpf debug messages\n"
 "  -h, --help           Display this help and exit\n";
 
 static bool verbose;
 static __u32 mark_pid;
+static bool dry_run;
+
+#define TICK_US		100000		/* 100 ms: focus poll */
+#define AUDIO_TICKS	5		/* 500 ms */
+#define REFRESH_TICKS	10		/* 1 s: stamp refresh + stats */
+#define MAX_AUDIO	64
 static volatile int exit_req;
 
 static int libbpf_print_fn(enum libbpf_print_level level, const char *format, va_list args)
@@ -42,6 +53,106 @@ static int libbpf_print_fn(enum libbpf_print_level level, const char *format, va
 static void sigint_handler(int sig)
 {
 	exit_req = 1;
+}
+
+static void print_stats(struct scx_percept *skel);
+
+struct poller {
+	struct pidset cur, prev;
+	pid_t focus;
+	pid_t audio[MAX_AUDIO];
+	int n_audio;
+};
+
+static void add_tree(struct pidset *set, pid_t root)
+{
+	static pid_t tmp[PIDSET_MAX];
+	int n = proctree_descendants(root, tmp, PIDSET_MAX);
+
+	for (int i = 0; i < n; i++)
+		pidset_add(set, tmp[i]);
+}
+
+/* Rebuild the perceptible set from the latest signals. */
+static void poller_build(struct poller *P)
+{
+	pidset_clear(&P->cur);
+	if (P->focus > 0)
+		add_tree(&P->cur, P->focus);
+	for (int i = 0; i < P->n_audio; i++)
+		add_tree(&P->cur, P->audio[i]);
+	if (mark_pid)
+		add_tree(&P->cur, (pid_t)mark_pid);
+}
+
+/* Push set changes into class_map; refresh every stamp when @refresh. */
+static void poller_apply(struct poller *P, int map_fd, bool refresh)
+{
+	struct pidset added, removed;
+	__u64 now = monotonic_now_ns();
+
+	pidset_diff(&P->prev, &P->cur, &added, &removed);
+	for (int i = 0; i < removed.n; i++)
+		classmap_clear(map_fd, removed.pids[i]);
+	if (refresh) {
+		for (int i = 0; i < P->cur.n; i++)
+			classmap_set(map_fd, P->cur.pids[i], CLASS_PERCEPTIBLE, now);
+	} else {
+		for (int i = 0; i < added.n; i++)
+			classmap_set(map_fd, added.pids[i], CLASS_PERCEPTIBLE, now);
+	}
+	P->prev = P->cur;
+}
+
+static void print_set(const struct poller *P)
+{
+	printf("focus=%d audio=%d perceptible=%d:", (int)P->focus, P->n_audio, P->cur.n);
+	for (int i = 0; i < P->cur.n && i < 32; i++) {
+		char comm[16] = "?";
+
+		proctree_comm(P->cur.pids[i], comm);
+		printf(" %d(%s)", (int)P->cur.pids[i], comm);
+	}
+	if (P->cur.n > 32)
+		printf(" ...");
+	printf("\n");
+	fflush(stdout);
+}
+
+/* One scheduler session: returns the UEI exit code. Signal polling happens here. */
+static __u64 run(struct scx_percept *skel, struct bpf_link **link)
+{
+	struct poller P = { .focus = -1 };
+	int map_fd = -1;
+	unsigned long tick = 0;
+
+	if (!dry_run) {
+		*link = SCX_OPS_ATTACH(skel, percept_ops, scx_percept);
+		map_fd = bpf_map__fd(skel->maps.class_map);
+	}
+
+	while (!exit_req && (dry_run || !UEI_EXITED(skel, uei))) {
+		bool refresh = tick % REFRESH_TICKS == 0;
+
+		P.focus = focus_poll();
+		if (tick % AUDIO_TICKS == 0)
+			P.n_audio = audio_poll(P.audio, MAX_AUDIO);
+		poller_build(&P);
+		if (dry_run) {
+			if (refresh)
+				print_set(&P);
+		} else {
+			poller_apply(&P, map_fd, refresh);
+			if (refresh)
+				print_stats(skel);
+		}
+		tick++;
+		usleep(TICK_US);
+	}
+	if (dry_run)
+		return 0;
+	bpf_link__destroy(*link);
+	return UEI_REPORT(skel, uei);
 }
 
 static void print_stats(struct scx_percept *skel)
@@ -63,13 +174,14 @@ int main(int argc, char **argv)
 	static const struct option long_opts[] = {
 		{ "verbose", no_argument, NULL, 'v' },
 		{ "mark-pid", required_argument, NULL, 'm' },
+		{ "dry-run", no_argument, NULL, 'n' },
 		{ "help", no_argument, NULL, 'h' },
 		{ NULL, 0, NULL, 0 },
 	};
 	struct scx_percept *skel;
 	struct bpf_link *link;
 	__u64 ecode;
-	int opt, map_fd;
+	int opt;
 
 	libbpf_set_print(libbpf_print_fn);
 	signal(SIGINT, sigint_handler);
@@ -79,13 +191,16 @@ restart:
 	optind = 1;
 	skel = SCX_OPS_OPEN(percept_ops, scx_percept);
 
-	while ((opt = getopt_long(argc, argv, "vm:h", long_opts, NULL)) != -1) {
+	while ((opt = getopt_long(argc, argv, "vm:nh", long_opts, NULL)) != -1) {
 		switch (opt) {
 		case 'v':
 			verbose = true;
 			break;
 		case 'm':
 			mark_pid = strtoul(optarg, NULL, 10);
+			break;
+		case 'n':
+			dry_run = true;
 			break;
 		default:
 			fprintf(stderr, help_fmt, basename(argv[0]));
@@ -94,20 +209,9 @@ restart:
 		}
 	}
 
-	SCX_OPS_LOAD(skel, percept_ops, scx_percept, uei);
-	link = SCX_OPS_ATTACH(skel, percept_ops, scx_percept);
-	map_fd = bpf_map__fd(skel->maps.class_map);
-
-	while (!exit_req && !UEI_EXITED(skel, uei)) {
-		if (mark_pid &&
-		    classmap_set(map_fd, mark_pid, CLASS_PERCEPTIBLE, monotonic_now_ns()))
-			fprintf(stderr, "classmap_set(%u) failed: %s\n", mark_pid, strerror(errno));
-		print_stats(skel);
-		sleep(1);
-	}
-
-	bpf_link__destroy(link);
-	ecode = UEI_REPORT(skel, uei);
+	if (!dry_run)
+		SCX_OPS_LOAD(skel, percept_ops, scx_percept, uei);
+	ecode = run(skel, &link);
 	scx_percept__destroy(skel);
 
 	if (UEI_ECODE_RESTART(ecode))
