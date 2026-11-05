@@ -1,0 +1,7 @@
+{
+  "uuid": "focus-dbus@cse506",
+  "name": "Focus D-Bus (cse506 spike)",
+  "description": "Exposes focused window PID over D-Bus for sched_ext daemon spike.",
+  "shell-version": ["46"],
+  "url": ""
+}

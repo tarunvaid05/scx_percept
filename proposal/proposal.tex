@@ -1,0 +1,218 @@
+\documentclass[letterpaper,twocolumn,10pt]{article}
+\usepackage{usenix2019_v3}
+\usepackage{booktabs}
+\usepackage{filecontents}
+
+\begin{filecontents}{\jobname.bib}
+@Misc{schedext,
+  title = {Extensible Scheduler Class ({sched\_ext})},
+  author = {{Linux kernel documentation}},
+  year = {2024},
+  note = {\url{https://docs.kernel.org/scheduler/sched-ext.html}}
+}
+@Misc{scx,
+  title = {sched\_ext schedulers and tools},
+  author = {{sched-ext project}},
+  year = {2026},
+  note = {\url{https://github.com/sched-ext/scx}}
+}
+@Misc{bpfland,
+  title = {{scx\_bpfland}: a vruntime-based {sched\_ext} scheduler for interactive workloads},
+  author = {Andrea Righi},
+  year = {2024},
+  note = {\url{https://github.com/sched-ext/scx}}
+}
+@Misc{lavd,
+  title = {{scx\_lavd}: Latency-criticality Aware Virtual Deadline scheduler},
+  author = {Changwoo Min},
+  year = {2024},
+  note = {\url{https://github.com/sched-ext/scx}}
+}
+@Misc{eevdf,
+  title = {An {EEVDF} {CPU} scheduler for {Linux}},
+  author = {Jonathan Corbet},
+  year = {2023},
+  note = {LWN, \url{https://lwn.net/Articles/925371/}}
+}
+\end{filecontents}
+
+\begin{document}
+\date{}
+
+\title{\Large \bf Perceptibility-Aware Scheduling: Protecting What the User
+  Can See and Hear with sched\_ext}
+
+\author{
+{\rm Tarun Vaidhyanathan}\\
+CSE 506, Fall 2026
+}
+
+\maketitle
+
+%-------------------------------------------------------------------------------
+\section{Motivation and Problem}
+%-------------------------------------------------------------------------------
+
+A modern developer computer generally runs two kinds of processes at
+once: things the developer is looking at or listening to, and everything
+else. On my machine (Intel i5-10400, 6 cores/12 threads, Ubuntu~24.04,
+GNOME on Wayland) the ``everything else'' is getting bigger and requires
+a lot of processing power: one or more AI coding-agent CLIs (e.g.\ Claude
+Code, Codex) that fork many short-lived compilers, test runners and shell
+tools, plus 20--30 Chrome tabs of which only one is actively being used.
+When these run concurrently, the visible tab, the terminal, or a music
+player stutters even though the machine is not oversubscribed on average.
+
+Linux's default scheduler, EEVDF~\cite{eevdf}, prioritizes fairness:
+every task with the same weight receives the same fraction of CPU time.
+Fairness, however, ends up being a disadvantage here. A background
+renderer executing ad JavaScript and the foreground editor have equal
+weight, but only one of them is perceptible to the user in front of the
+screen. Existing \texttt{sched\_ext} schedulers aimed at desktops---%
+\texttt{scx\_bpfland}~\cite{bpfland}, \texttt{scx\_lavd}~\cite{lavd},
+\texttt{scx\_flash}---attempt to solve this by inferring interactivity
+from CPU behavior: voluntary context-switch rate, unused slice, or
+wake/wakee chains. However, these measures cannot distinguish a compile
+in the focused terminal from one in a hidden terminal, or Spotify
+playing music from a process mining cryptocurrency.
+
+\textbf{Problem statement.} Can a scheduler that consumes explicit
+\emph{perception signals} from userspace (window focus, active audio
+streams, browser tab visibility) deliver lower foreground tail latency
+under high CPU contention than behavior-inferring schedulers, while only
+affecting background throughput when the foreground is starving?
+
+%-------------------------------------------------------------------------------
+\section{Proposed Policy}
+%-------------------------------------------------------------------------------
+
+I propose \textbf{scx\_percept}, a \texttt{sched\_ext}~\cite{schedext}
+scheduler with a BPF policy core and a small userspace daemon that
+provides several perception signals. My goal is to keep the design
+simple and have the main contribution be the signal source and the
+pressure-triggered intervention, rather than the underlying scheduler.
+
+\paragraph{Signals.} The daemon maintains a set of \emph{perceptible}
+process trees from three sources: (1)~\textbf{Focus}: the PID of the
+focused window, provided by a GNOME Shell extension that exports focus
+updates over D-Bus (GNOME's built-in introspection is restricted on
+Wayland), expanded to its descendants. (2)~\textbf{Audio}: the process
+trees owning each running PipeWire output stream, read from
+\texttt{pw-dump}. This covers Spotify, a YouTube tab, or a video call generically. (3)~\textbf{Browser tab
+visibility} (stretch goal): the renderer process of Chrome's visible tab,
+which could be obtained through a Chrome extension or the DevTools
+protocol. There is no conventional tab-to-PID API, so this may be difficult.
+
+\paragraph{Classification.} Each task is \textsc{Perceptible} or
+\textsc{Background}. The daemon writes classifications into a BPF hash
+map keyed by TGID; children inherit their parent's class at fork in
+\texttt{ops.init\_task}. Entries older than five seconds are treated as
+\textsc{Background}, so a dead daemon falls back to a fair scheduler and
+does not get stuck. Kernel threads, the daemon itself, and a short static
+list of session infrastructure (\texttt{pipewire}, \texttt{wireplumber},
+\texttt{gnome-shell}, \texttt{Xwayland}, D-Bus) are always
+\textsc{Perceptible}; on this system all of these run \texttt{SCHED\_OTHER}
+at nice~0 and would otherwise be throttled along with the background.
+Tree inheritance has a loophole: a \texttt{make -j12} in the focused
+terminal would mark twelve compilers \textsc{Perceptible}. So a
+\textsc{Perceptible} task that exhausts its full slice eight times in a
+row is flagged CPU-bound: it keeps class membership (never throttled) but
+loses the boost and strict queue, and its waits are excluded from the
+detector. One voluntary sleep clears the flag.
+
+\paragraph{Two operating states.} In \textsc{Normal} the scheduler is
+deliberately \emph{near-fair}: all tasks share one vruntime-ordered
+queue, and \textsc{Perceptible} tasks receive only a weight boost
+(default $4\times$) and a short 1\,ms slice versus 10\,ms for
+\textsc{Background}. Background work therefore runs at essentially its
+fair share, and foreground wait can grow under load, which is what the
+detector below observes. In \textsc{Pressure} the scheduler becomes
+strict: \textsc{Perceptible} tasks move to their own queue that is
+always drained first, their wakeups kick an idle CPU or preempt a
+\textsc{Background} task, and \textsc{Background} dispatch is
+rate-limited. An always-strict design would keep foreground wait near
+zero on 12 threads and leave nothing to tune or analyze.
+
+\paragraph{Pressure state machine.} The policy intervenes only when the
+foreground is measurably starving. On every \texttt{ops.running} the
+eBPF side records the runqueue wait of \textsc{Perceptible} tasks in a
+histogram and estimates the p95 per 10\,ms window. If p95 exceeds
+$T_{hi}$ (default 2\,ms) for $N_{hi}$ consecutive windows the scheduler
+enters \textsc{Pressure}; it returns to \textsc{Normal} only after p95
+stays below $T_{lo}$ (0.5\,ms) for $N_{lo}$ windows. Entering
+\textsc{Pressure} is fast and leaving it is slow, so the scheduler does
+not toggle back and forth every few milliseconds. In \textsc{Pressure},
+\textsc{Background} dispatch is gated by a token-bucket CPU budget
+(default 25\% of capacity, 20\,ms slices) refilled in \texttt{ops.tick},
+with a progress floor of one dispatch per 50\,ms per task. The floor
+prevents priority inversion: the foreground often waits on background
+tasks (Chrome's browser process on its GPU process, an agent CLI on its
+child), so the policy throttles rather than pauses.
+
+\paragraph{Novelty.} \texttt{scx\_layered} pins cgroups statically;
+\texttt{scx\_bpfland} infers interactivity from behavior. Neither reacts
+to what the user is attending to, nor conditions intervention on measured
+starvation.
+
+%-------------------------------------------------------------------------------
+\section{Evaluation Plan}
+%-------------------------------------------------------------------------------
+
+\paragraph{Workloads.} \emph{Primary scenario}: the foreground is a
+focused Chrome tab (text editor or scrolling benchmark) or a terminal,
+with music playing from an unfocused player; contention comes from
+(a)~scripted coding-agent sessions (\texttt{claude -p}) running
+build-and-test loops on a real repository and (b)~\texttt{stress-ng} CPU
+hogs as a controlled, reproducible load. \emph{Secondary scenario}, only
+if tab mapping lands: a foreground tab against 20--30 hidden
+JavaScript-heavy tabs; without mapping all of Chrome is one class and
+this is reported as a limitation. Memory headroom is held constant so
+swap pressure is not mistaken for scheduling latency.
+
+\paragraph{Metrics.} \emph{Foreground}: runqueue wait of perceptible
+tasks (p50/p95/p99) from \texttt{bpftrace} on \texttt{sched\_wakeup}
+$\rightarrow$ \texttt{sched\_switch}; input-to-paint and frame time from
+Chrome DevTools tracing. \emph{Audio}: PipeWire underrun (xrun) count.
+\emph{Cost}: wall time of the background build loop and
+\texttt{stress-ng} bogo-ops. \emph{Fairness} among background trees:
+Jain's index on CPU time.
+
+\paragraph{Baselines.} EEVDF (default), EEVDF with background work at
+\texttt{nice~19}, and \texttt{scx\_bpfland}.
+
+\paragraph{Analysis.} Sweeps over $T_{hi}$, the budget percentage, and
+$N_{lo}$ produce latency-versus-throughput trade-off curves; I will also
+log state transitions to explain \emph{when} the scheduler intervened and
+whether each intervention was justified. An ablation with the static
+infrastructure list disabled separates how much of the audio result is
+due to that list versus the pressure policy. Each configuration runs at
+least five times, reported with spread.
+
+%-------------------------------------------------------------------------------
+\section{Expected Outcomes and Challenges}
+%-------------------------------------------------------------------------------
+
+\paragraph{Expected.} Under contention, a large reduction in p95/p99
+foreground runqueue wait versus EEVDF and a smaller one versus
+\texttt{scx\_bpfland}; zero audio underruns; background slowdown confined
+to \textsc{Pressure} windows. Likely negative result: when the foreground
+is itself CPU-bound (e.g.\ a game), perception signals add little.
+
+\paragraph{Challenges.} (1)~Wayland focus access requires a custom Shell
+extension, untested so far. (2)~Chrome tab-to-PID
+mapping has no stable public API; it is scoped as a stretch goal with a
+defined fallback. (3)~Threshold tuning: $T_{hi}$ and the budget trade
+responsiveness against background cost and must be swept, not guessed.
+(4)~Separating scheduling latency from memory and I/O effects. (5)~BPF verifier limits on histogram logic in hot callbacks.
+(6)~Toolchain: Ubuntu's kernel headers omit the \texttt{scx} common
+headers, and the \texttt{scx\_bpfland} baseline must be built from source.
+
+\paragraph{Milestones.} Nov~7: skeleton loads, debug output from
+\texttt{ops.enqueue}, focus extension verified. Nov~13: audio signal,
+pressure state machine v1, first measurements. Nov~30: budget and floor,
+full harness, Chrome stretch. Dec~11: sweeps, demo, report.
+
+\bibliographystyle{plain}
+\bibliography{\jobname}
+
+\end{document}

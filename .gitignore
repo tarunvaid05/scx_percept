@@ -1,0 +1,26 @@
+# LaTeX build
+proposal/*.aux
+proposal/*.bbl
+proposal/*.blg
+proposal/*.fdb_latexmk
+proposal/*.fls
+proposal/*.log
+proposal/*.out
+proposal/*.bib
+report/*.aux
+report/*.bbl
+report/*.blg
+report/*.fdb_latexmk
+report/*.fls
+report/*.log
+report/*.out
+# BPF / C build
+build/
+*.o
+*.skel.h
+*.bpf.o
+# third party
+third_party/
+# eval outputs
+eval/results/
+__pycache__/
