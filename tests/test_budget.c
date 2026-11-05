@@ -56,9 +56,52 @@ static void test_clock_going_backwards_is_harmless(void)
 	CHECK(b.last_refill_ns == MS(10));
 }
 
+/* I1: a dispatch pays slice_ns up front; stopping returns the unused part. */
+static void test_settle_refunds_unused(void)
+{
+	struct budget b = {0};
+
+	budget_refill(&b, MS(10), 25, 12, MS(10));	/* 30 ms */
+	CHECK(budget_take(&b, MS(20)) == 1);		/* 10 ms left */
+	budget_settle(&b, MS(20), MS(5));		/* ran 5 of 20 -> +15 */
+	CHECK(b.tokens_ns == MS(25));
+}
+
+static void test_settle_caps_at_cap(void)
+{
+	struct budget b = {0};
+
+	budget_refill(&b, MS(10), 25, 12, MS(10));	/* 30 ms = cap */
+	budget_settle(&b, MS(20), 0);			/* never ran: refund 20, capped */
+	CHECK(b.tokens_ns == MS(30));
+}
+
+static void test_settle_overrun_refunds_nothing(void)
+{
+	struct budget b = {0};
+
+	budget_refill(&b, MS(10), 25, 12, MS(10));
+	CHECK(budget_take(&b, MS(20)) == 1);
+	budget_settle(&b, MS(20), MS(25));		/* ran longer than paid (preempt lag) */
+	CHECK(b.tokens_ns == MS(10));
+}
+
+static void test_settle_unpaid_floor_dispatch_refunds_nothing(void)
+{
+	struct budget b = {0};
+
+	budget_refill(&b, MS(10), 25, 12, MS(10));
+	budget_settle(&b, 0, 0);			/* floor dispatch: paid 0, ran 0 */
+	CHECK(b.tokens_ns == MS(30));
+}
+
 int main(void)
 {
 	test_refill_rate();
+	test_settle_refunds_unused();
+	test_settle_caps_at_cap();
+	test_settle_overrun_refunds_nothing();
+	test_settle_unpaid_floor_dispatch_refunds_nothing();
 	test_cap();
 	test_take_sufficient();
 	test_take_insufficient();

@@ -45,4 +45,18 @@ static inline int budget_take(struct budget *b, __u64 ns)
 	return 1;
 }
 
+/*
+ * A dispatch paid @paid_ns up front (0 for a floor dispatch); the task then
+ * ran @ran_ns. Return the unused part, never more than the cap. Overruns
+ * (tick granularity, preemption lag) are not charged again.
+ */
+static inline void budget_settle(struct budget *b, __u64 paid_ns, __u64 ran_ns)
+{
+	if (ran_ns >= paid_ns)
+		return;
+	b->tokens_ns += paid_ns - ran_ns;
+	if (b->tokens_ns > b->cap_ns)
+		b->tokens_ns = b->cap_ns;
+}
+
 #endif /* __BUDGET_H */

@@ -52,8 +52,18 @@ static void test_guard_counter_saturates(void)
 	CHECK(full == 0xffffffffu);		/* no wrap to 0 */
 }
 
+/* I1: exhaustion is judged by time on CPU, not by the kernel-zeroed slice. */
+static void test_guard_exhausted_by_runtime(void)
+{
+	CHECK(guard_slice_exhausted(1000000, 1000000) == 1);	/* ran the full slice */
+	CHECK(guard_slice_exhausted(1200000, 1000000) == 1);	/* tick granularity overrun */
+	CHECK(guard_slice_exhausted(300000, 1000000) == 0);	/* preempted early: not exhausted */
+	CHECK(guard_slice_exhausted(0, 1000000) == 0);
+}
+
 int main(void)
 {
+	test_guard_exhausted_by_runtime();
 	test_guard_flags_at_threshold();
 	test_guard_resets_on_sleep();
 	test_guard_clears_flag_on_sleep();

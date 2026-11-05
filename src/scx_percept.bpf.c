@@ -50,6 +50,7 @@ struct {
 } window_timer_map SEC(".maps");
 const volatile bool trace_enqueue;	/* --trace: bpf_printk per enqueue */
 const volatile bool no_infra_list;	/* --no-infra-list: ablation */
+const volatile u32 daemon_tgid;		/* the loader itself: always PERCEPTIBLE */
 
 /* tgid -> class, written by userspace (focus/audio pollers, --mark-pid). */
 struct {
@@ -61,7 +62,8 @@ struct {
 
 struct task_ctx {
 	u32	cls;		/* class at last enqueue */
-	u64	slice_ns;	/* slice handed out at last enqueue */
+	u64	slice_ns;	/* slice handed out at last dispatch */
+	u64	paid_ns;	/* budget tokens taken for the current dispatch (PRESSURE, background) */
 	u64	enq_ns;		/* last enqueue timestamp */
 	u64	last_run_ns;	/* last time the task went on-CPU (floor) */
 	u32	full_slices;	/* consecutive exhausted slices (guard, Task 8) */
@@ -145,8 +147,8 @@ static bool budget_try_take(u64 ns)
 	return ok;
 }
 
-/* Return unused slice time to the bucket. */
-static void budget_refund(u64 ns)
+/* Return the unused part of a paid dispatch (@paid_ns taken, @ran_ns used). */
+static void budget_settle_locked(u64 paid_ns, u64 ran_ns)
 {
 	struct budget_slot *bs;
 	u32 key = 0;
@@ -155,12 +157,15 @@ static void budget_refund(u64 ns)
 	if (!bs)
 		return;
 	bpf_spin_lock(&bs->lock);
-	bs->b.tokens_ns += ns;
-	if (bs->b.tokens_ns > bs->b.cap_ns)
-		bs->b.tokens_ns = bs->b.cap_ns;
+	budget_settle(&bs->b, paid_ns, ran_ns);
 	bpf_spin_unlock(&bs->lock);
 }
 
+/*
+ * INFRA membership is a property of the process, so match the thread group
+ * leader's comm: pipewire's data-loop threads and gnome-shell's workers have
+ * their own comms and must inherit the flag.
+ */
 static void refresh_infra(struct task_struct *p, struct task_ctx *tctx)
 {
 	char comm[PERCEPT_COMM_LEN];
@@ -169,7 +174,7 @@ static void refresh_infra(struct task_struct *p, struct task_ctx *tctx)
 		tctx->infra = 0;
 		return;
 	}
-	if (bpf_probe_read_kernel_str(comm, sizeof(comm), p->comm) < 0)
+	if (BPF_CORE_READ_STR_INTO(&comm, p, group_leader, comm) < 0)
 		return;
 	tctx->infra = is_infra_comm(comm);
 }
@@ -180,7 +185,7 @@ static u32 task_class(struct task_struct *p)
 	struct class_entry *e;
 	u32 tgid = p->tgid;
 
-	if (tctx && tctx->infra)
+	if (is_always_perceptible(p->flags, tgid, daemon_tgid, tctx && tctx->infra))
 		return CLASS_PERCEPTIBLE;
 	e = bpf_map_lookup_elem(&class_map, &tgid);
 	if (!e)
@@ -229,10 +234,20 @@ static u64 classify(struct task_struct *p, u32 *cls_out)
 	if (tctx) {
 		tctx->cls = cls;
 		tctx->slice_ns = slice;
+		tctx->paid_ns = 0;
 		tctx->enq_ns = bpf_ktime_get_ns();
 	}
 	*cls_out = cls;
 	return slice;
+}
+
+/*
+ * Background work under PRESSURE must pass through the budget in dispatch;
+ * everything else may be handed straight to a CPU.
+ */
+static bool may_bypass_budget(u32 cls)
+{
+	return !in_pressure() || cls == CLASS_PERCEPTIBLE;
 }
 
 s32 BPF_STRUCT_OPS(percept_select_cpu, struct task_struct *p, s32 prev_cpu, u64 wake_flags)
@@ -245,7 +260,9 @@ s32 BPF_STRUCT_OPS(percept_select_cpu, struct task_struct *p, s32 prev_cpu, u64 
 		u32 cls;
 		u64 slice = classify(p, &cls);
 
-		scx_bpf_dsq_insert(p, SCX_DSQ_LOCAL, slice, 0);
+		/* Background in PRESSURE is not direct-dispatched: ops.enqueue queues it for the budget. */
+		if (may_bypass_budget(cls))
+			scx_bpf_dsq_insert(p, SCX_DSQ_LOCAL, slice, 0);
 	} else if (in_pressure()) {
 		struct task_ctx *tctx = lookup_task_ctx(p);
 
@@ -273,16 +290,39 @@ void BPF_STRUCT_OPS(percept_enqueue, struct task_struct *p, u64 enq_flags)
 	if (time_before(vtime, vtime_now - slice))
 		vtime = vtime_now - slice;
 
+	/*
+	 * SCX_ENQ_LAST (SCX_OPS_ENQ_LAST): the CPU found nothing else and would
+	 * idle with @p queued. Keep it running unless it is background work
+	 * under PRESSURE, which must wait for the budget; the window timer
+	 * kicks idle CPUs while DSQ_SHARED is non-empty, so it is picked up
+	 * once tokens or the floor allow.
+	 */
+	if ((enq_flags & SCX_ENQ_LAST) && may_bypass_budget(cls)) {
+		scx_bpf_dsq_insert(p, SCX_DSQ_LOCAL, slice, enq_flags);
+		return;
+	}
+
 	if (in_pressure() && strict_eligible(lookup_task_ctx(p), cls))
 		scx_bpf_dsq_insert_vtime(p, DSQ_PERCEPT, slice, vtime, enq_flags);
 	else
 		scx_bpf_dsq_insert_vtime(p, DSQ_SHARED, slice, vtime, enq_flags);
 }
 
+/* Moving @p to this CPU's local DSQ is only legal if @p may run here. */
+static bool can_run_here(struct task_struct *p, s32 cpu)
+{
+	if (!bpf_cpumask_test_cpu(cpu, p->cpus_ptr))
+		return false;
+	if (is_migration_disabled(p) && scx_bpf_task_cpu(p) != cpu)
+		return false;
+	return true;
+}
+
 /*
- * PRESSURE: a background task may run only if the bucket pays for its slice
- * or it has not run for cfg.floor_ns (progress floor). Perceptible tasks in
- * the shared queue (CPU-bound flagged ones) are always eligible.
+ * PRESSURE: a background task may run only if the bucket pays for its slice,
+ * or, if it has not run for cfg.floor_ns (progress floor), for one short
+ * unpaid slice. Perceptible tasks in the shared queue (CPU-bound flagged
+ * ones) are always eligible.
  */
 static bool dispatch_shared_pressure(s32 cpu)
 {
@@ -292,21 +332,30 @@ static bool dispatch_shared_pressure(s32 cpu)
 
 	bpf_for_each(scx_dsq, p, DSQ_SHARED, 0) {
 		struct task_ctx *tctx = lookup_task_ctx(p);
-		bool eligible = true;
+		u64 paid = 0;
 
 		if (scanned++ >= DISPATCH_SCAN)
 			break;
-		if (tctx && tctx->cls == CLASS_BACKGROUND) {
-			bool floor = tctx->last_run_ns + cfg.floor_ns <= now;
-
-			eligible = floor || budget_try_take(tctx->slice_ns);
-		}
-		if (!eligible) {
-			__sync_fetch_and_add(&stats.nr_budget_deferred, 1);
+		if (!can_run_here(p, cpu))
 			continue;
+		if (tctx && tctx->cls == CLASS_BACKGROUND) {
+			if (budget_try_take(tctx->slice_ns)) {
+				paid = tctx->slice_ns;
+			} else if (tctx->last_run_ns + cfg.floor_ns <= now) {
+				tctx->slice_ns = cfg.slice_percept_ns;
+				scx_bpf_dsq_move_set_slice(BPF_FOR_EACH_ITER, tctx->slice_ns);
+			} else {
+				__sync_fetch_and_add(&stats.nr_budget_deferred, 1);
+				continue;
+			}
+			tctx->paid_ns = paid;
 		}
 		if (scx_bpf_dsq_move(BPF_FOR_EACH_ITER, p, SCX_DSQ_LOCAL, 0))
 			return true;
+		if (paid && tctx) {	/* move refused: give the tokens back */
+			budget_settle_locked(paid, 0);
+			tctx->paid_ns = 0;
+		}
 	}
 	return false;
 }
@@ -346,19 +395,28 @@ void BPF_STRUCT_OPS(percept_running, struct task_struct *p)
 	}
 }
 
+/*
+ * Time on CPU is measured from ops.running: p->scx.slice is zeroed by
+ * SCX_KICK_PREEMPT, so it cannot distinguish a preempted task from one that
+ * exhausted its slice.
+ */
 void BPF_STRUCT_OPS(percept_stopping, struct task_struct *p, bool runnable)
 {
 	struct task_ctx *tctx = lookup_task_ctx(p);
-	u64 slice = tctx ? tctx->slice_ns : SCX_SLICE_DFL;
-	u64 used = slice > p->scx.slice ? slice - p->scx.slice : 0;
+	u64 now = bpf_ktime_get_ns();
+	u64 ran = 0;
 	u64 weight = p->scx.weight;
+
+	if (tctx && tctx->last_run_ns && time_before(tctx->last_run_ns, now))
+		ran = now - tctx->last_run_ns;
 
 	if (tctx && tctx->cls == CLASS_PERCEPTIBLE) {
 		u8 was = tctx->cpu_bound;
 
 		/* CPU-bound guard: consecutive exhausted slices flag the task. */
 		if (guard_update(&tctx->full_slices, &tctx->cpu_bound,
-				 p->scx.slice == 0, cfg.guard_slices) && !was)
+				 guard_slice_exhausted(ran, tctx->slice_ns),
+				 cfg.guard_slices) && !was)
 			__sync_fetch_and_add(&stats.nr_guard_flagged, 1);
 		if (!tctx->cpu_bound)
 			weight *= cfg.weight_boost;
@@ -366,17 +424,24 @@ void BPF_STRUCT_OPS(percept_stopping, struct task_struct *p, bool runnable)
 	if (!weight)
 		weight = 1;
 	/* Charge execution time scaled by inverse weight. */
-	p->scx.dsq_vtime += used * 100 / weight;
+	p->scx.dsq_vtime += ran * 100 / weight;
 
 	set_running_cls(bpf_get_smp_processor_id(), CLS_NONE);
 	/* Background slice paid for but not used goes back to the bucket. */
-	if (in_pressure() && tctx && tctx->cls == CLASS_BACKGROUND && p->scx.slice)
-		budget_refund(p->scx.slice);
+	if (tctx && tctx->paid_ns) {
+		budget_settle_locked(tctx->paid_ns, ran);
+		tctx->paid_ns = 0;
+	}
 }
 
 void BPF_STRUCT_OPS(percept_enable, struct task_struct *p)
 {
+	struct task_ctx *tctx = lookup_task_ctx(p);
+
 	p->scx.dsq_vtime = vtime_now;
+	/* A task that never ran is not floor-eligible at once. */
+	if (tctx)
+		tctx->last_run_ns = bpf_ktime_get_ns();
 }
 
 /*
@@ -400,16 +465,25 @@ s32 BPF_STRUCT_OPS_SLEEPABLE(percept_init_task, struct task_struct *p,
 
 	if (!args->fork)
 		return 0;
-	ptgid = BPF_CORE_READ(p, real_parent, tgid);
-	if (ptgid == tgid)		/* thread, same process: entry already covers it */
+	if (p->pid != tgid)		/* thread, same process: entry already covers it */
 		return 0;
+	ptgid = BPF_CORE_READ(p, real_parent, tgid);
 	pe = bpf_map_lookup_elem(&class_map, &ptgid);
 	if (pe && entry_class(pe, bpf_ktime_get_ns(), cfg.stale_ns) == CLASS_PERCEPTIBLE) {
 		struct class_entry ce = { .cls = CLASS_PERCEPTIBLE, .set_ns = pe->set_ns };
 
-		bpf_map_update_elem(&class_map, &tgid, &ce, BPF_NOEXIST);
+		bpf_map_update_elem(&class_map, &tgid, &ce, BPF_ANY);
 	}
 	return 0;
+}
+
+/* Process gone: drop its class_map entry so short-lived children do not fill the map. */
+void BPF_STRUCT_OPS(percept_exit_task, struct task_struct *p, struct scx_exit_task_args *args)
+{
+	u32 tgid = p->tgid;
+
+	if (p->pid == tgid)
+		bpf_map_delete_elem(&class_map, &tgid);
 }
 
 /* comm changes at exec: re-evaluate the INFRA flag (fork copies the parent's comm). */
@@ -435,9 +509,10 @@ static int window_timerfn(void *map, int *key, struct bpf_timer *timer)
 
 	/*
 	 * Deferred background tasks wait in DSQ_SHARED with no event to wake an
-	 * idle CPU once the bucket refills or the floor expires: nudge idle CPUs.
+	 * idle CPU once the bucket refills, the floor expires or PRESSURE ends:
+	 * nudge idle CPUs whenever the queue is non-empty.
 	 */
-	if (new == STATE_PRESSURE && scx_bpf_dsq_nr_queued(DSQ_SHARED) > 0) {
+	if (scx_bpf_dsq_nr_queued(DSQ_SHARED) > 0) {
 		s32 cpu;
 
 		bpf_for(cpu, 0, nr_cpus) {
@@ -491,6 +566,8 @@ SCX_OPS_DEFINE(percept_ops,
 	       .stopping		= (void *)percept_stopping,
 	       .enable			= (void *)percept_enable,
 	       .init_task		= (void *)percept_init_task,
+	       .exit_task		= (void *)percept_exit_task,
 	       .init			= (void *)percept_init,
 	       .exit			= (void *)percept_exit,
+	       .flags			= SCX_OPS_ENQ_LAST,
 	       .name			= "percept");

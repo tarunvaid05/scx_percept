@@ -9,8 +9,9 @@
  */
 tracepoint:sched:sched_wakeup,
 tracepoint:sched:sched_wakeup_new
-/ (args->pid != 0) && (pid == $1 || pid == $2 || pid == $3 || pid == $4 ||
-   pid == $5 || pid == $6 || pid == $7 || pid == $8) /
+/* args->pid is the task being woken; the builtin `pid` would be the waker. */
+/ (args->pid != 0) && (args->pid == $1 || args->pid == $2 || args->pid == $3 || args->pid == $4 ||
+   args->pid == $5 || args->pid == $6 || args->pid == $7 || args->pid == $8) /
 {
 	@w[args->pid] = nsecs;
 }

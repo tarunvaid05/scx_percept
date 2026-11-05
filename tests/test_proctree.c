@@ -89,8 +89,71 @@ static void test_comm_self(void)
 	CHECK(proctree_comm(999999, comm) == -1);
 }
 
+/* I4: audio stream PIDs are leaves (Chrome AudioService); climb to the app root. */
+static int stop_at_my_parent(pid_t ppid, const char *pcomm)
+{
+	return ppid == getppid();
+}
+
+static void test_app_root_climbs_to_launcher_child(void)
+{
+	pid_t child = fork();
+
+	if (child == 0) {
+		pid_t gc = fork();
+
+		if (gc == 0) {
+			pause();
+			_exit(0);
+		}
+		/* print grandchild pid for the parent, then wait */
+		printf("%d\n", (int)gc);
+		fflush(stdout);
+		pause();
+		kill(gc, SIGKILL);
+		_exit(0);
+	}
+	usleep(50000);
+	pid_t out[64];
+	int n = proctree_descendants(child, out, 64);
+	pid_t gc = 0;
+
+	CHECK(n == 2);
+	for (int i = 0; i < n; i++)
+		if (out[i] != child)
+			gc = out[i];
+	CHECK(gc > 0);
+	CHECK(proctree_climb(gc, stop_at_my_parent) == getpid());
+	CHECK(proctree_climb(child, stop_at_my_parent) == getpid());
+	CHECK(proctree_climb(getpid(), stop_at_my_parent) == getpid());
+	CHECK(proctree_climb(999999, stop_at_my_parent) == 999999);	/* unknown pid: itself */
+	kill(gc, SIGKILL);
+	kill(child, SIGKILL);
+	waitpid(child, NULL, 0);
+}
+
+static void test_launcher_comms(void)
+{
+	CHECK(proctree_is_launcher_comm("systemd") == 1);
+	CHECK(proctree_is_launcher_comm("gnome-shell") == 1);
+	CHECK(proctree_is_launcher_comm("bash") == 1);
+	CHECK(proctree_is_launcher_comm("zsh") == 1);
+	CHECK(proctree_is_launcher_comm("gnome-terminal-") == 1);
+	CHECK(proctree_is_launcher_comm("chrome") == 0);
+	CHECK(proctree_is_launcher_comm("pipewire") == 0);
+}
+
+static void test_app_root_default_stops_at_pid1(void)
+{
+	/* pid 1's root is itself; nothing climbs above init. */
+	CHECK(proctree_app_root(1) == 1);
+}
+
 int main(void)
 {
+	test_app_root_climbs_to_launcher_child();
+	test_launcher_comms();
+	test_app_root_default_stops_at_pid1();
 	test_walk_self();
 	test_walk_grandchild();
 	test_walk_missing_pid();

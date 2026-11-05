@@ -27,11 +27,13 @@
 static const char help_fmt[] =
 "scx_percept: perceptibility-aware sched_ext scheduler.\n"
 "\n"
-"Usage: %s [--verbose] [--mark-pid PID] [--dry-run] [--trace]\n"
+"Usage: %s [--verbose] [--mark-pid PID] [--dry-run] [--trace] [--no-focus]\n"
 "\n"
 "  -n, --dry-run        Poll signals and print the perceptible set; do not load BPF\n"
 "  -t, --trace          bpf_printk every enqueue (read /sys/kernel/tracing/trace_pipe)\n"
 "  -m, --mark-pid PID   Mark process PID as PERCEPTIBLE (refreshed every second)\n"
+"      --no-focus       Ignore the focused window (eval: the terminal running the\n"
+"                       workload would otherwise be perceptible)\n"
 "  -v, --verbose        Print libbpf debug messages\n"
 "  -h, --help           Display this help and exit\n"
 "\n"
@@ -51,17 +53,25 @@ static const char help_fmt[] =
 enum {
 	OPT_T_HI = 256, OPT_T_LO, OPT_N_HI, OPT_N_LO, OPT_WINDOW, OPT_BUDGET,
 	OPT_FLOOR, OPT_GUARD, OPT_BOOST, OPT_SL_P, OPT_SL_BG, OPT_SL_BGP, OPT_NO_INFRA,
+	OPT_NO_FOCUS,
 };
 
 static bool verbose;
 static __u32 mark_pid;
 static bool dry_run;
+static bool no_focus;
 
+/*
+ * Poll periods are measured in elapsed time, not loop iterations: a slow
+ * gdbus/pw-dump (up to 2 s each) must not delay the stamp refresh past
+ * cfg.stale_ns, or every perceptible process decays to BACKGROUND.
+ */
 #define TICK_US		100000		/* 100 ms: focus poll */
-#define AUDIO_TICKS	5		/* 500 ms */
-#define REFRESH_TICKS	10		/* 1 s: stamp refresh + stats */
+#define AUDIO_NS	500000000ULL	/* 500 ms */
+#define REFRESH_NS	1000000000ULL	/* 1 s: stamp refresh + stats */
 #define MAX_AUDIO	64
 static volatile int exit_req;
+static unsigned long classmap_errors;	/* failed class_map updates (map full, ...) */
 
 static int libbpf_print_fn(enum libbpf_print_level level, const char *format, va_list args)
 {
@@ -82,6 +92,7 @@ struct poller {
 	pid_t focus;
 	pid_t audio[MAX_AUDIO];
 	int n_audio;
+	__u64 last_audio_ns, last_refresh_ns;
 };
 
 static void add_tree(struct pidset *set, pid_t root)
@@ -99,8 +110,12 @@ static void poller_build(struct poller *P)
 	pidset_clear(&P->cur);
 	if (P->focus > 0)
 		add_tree(&P->cur, P->focus);
+	/*
+	 * Audio stream PIDs are leaves (Chrome's AudioService is a sibling of
+	 * the renderer that plays): climb to the application root first.
+	 */
 	for (int i = 0; i < P->n_audio; i++)
-		add_tree(&P->cur, P->audio[i]);
+		add_tree(&P->cur, proctree_app_root(P->audio[i]));
 	if (mark_pid)
 		add_tree(&P->cur, (pid_t)mark_pid);
 }
@@ -116,10 +131,12 @@ static void poller_apply(struct poller *P, int map_fd, bool refresh)
 		classmap_clear(map_fd, removed.pids[i]);
 	if (refresh) {
 		for (int i = 0; i < P->cur.n; i++)
-			classmap_set(map_fd, P->cur.pids[i], CLASS_PERCEPTIBLE, now);
+			if (classmap_set(map_fd, P->cur.pids[i], CLASS_PERCEPTIBLE, now))
+				classmap_errors++;
 	} else {
 		for (int i = 0; i < added.n; i++)
-			classmap_set(map_fd, added.pids[i], CLASS_PERCEPTIBLE, now);
+			if (classmap_set(map_fd, added.pids[i], CLASS_PERCEPTIBLE, now))
+				classmap_errors++;
 	}
 	P->prev = P->cur;
 }
@@ -144,7 +161,6 @@ static __u64 run(struct scx_percept *skel, struct bpf_link **link)
 {
 	struct poller P = { .focus = -1 };
 	int map_fd = -1;
-	unsigned long tick = 0;
 
 	if (!dry_run) {
 		*link = SCX_OPS_ATTACH(skel, percept_ops, scx_percept);
@@ -152,11 +168,16 @@ static __u64 run(struct scx_percept *skel, struct bpf_link **link)
 	}
 
 	while (!exit_req && (dry_run || !UEI_EXITED(skel, uei))) {
-		bool refresh = tick % REFRESH_TICKS == 0;
+		__u64 now = monotonic_now_ns();
+		bool refresh = now - P.last_refresh_ns >= REFRESH_NS;
 
-		P.focus = focus_poll();
-		if (tick % AUDIO_TICKS == 0)
+		if (refresh)
+			P.last_refresh_ns = now;
+		P.focus = no_focus ? -1 : focus_poll();
+		if (now - P.last_audio_ns >= AUDIO_NS) {
+			P.last_audio_ns = now;
 			P.n_audio = audio_poll(P.audio, MAX_AUDIO);
+		}
 		poller_build(&P);
 		if (dry_run) {
 			if (refresh)
@@ -166,7 +187,6 @@ static __u64 run(struct scx_percept *skel, struct bpf_link **link)
 			if (refresh)
 				print_stats(skel);
 		}
-		tick++;
 		usleep(TICK_US);
 	}
 	if (dry_run)
@@ -180,14 +200,14 @@ static void print_stats(struct scx_percept *skel)
 	const struct percept_stats *st = &skel->bss->stats;
 	const struct detector_state *det = &skel->bss->det;
 
-	printf("state=%s p95_us=%llu enq_percept=%llu enq_bg=%llu transitions=%llu guard_flagged=%llu budget_deferred=%llu\n",
+	printf("state=%s p95_us=%llu enq_percept=%llu enq_bg=%llu transitions=%llu guard_flagged=%llu budget_deferred=%llu classmap_err=%lu\n",
 	       st->state == STATE_PRESSURE ? "PRESSURE" : "NORMAL",
 	       (unsigned long long)det->last_p95_ns / 1000,
 	       (unsigned long long)st->nr_enq_percept,
 	       (unsigned long long)st->nr_enq_bg,
 	       (unsigned long long)st->nr_transitions,
 	       (unsigned long long)st->nr_guard_flagged,
-	       (unsigned long long)st->nr_budget_deferred);
+	       (unsigned long long)st->nr_budget_deferred, classmap_errors);
 	fflush(stdout);
 }
 
@@ -211,6 +231,7 @@ int main(int argc, char **argv)
 		{ "slice-bg-us", required_argument, NULL, OPT_SL_BG },
 		{ "slice-bg-pressure-us", required_argument, NULL, OPT_SL_BGP },
 		{ "no-infra-list", no_argument, NULL, OPT_NO_INFRA },
+		{ "no-focus", no_argument, NULL, OPT_NO_FOCUS },
 		{ "help", no_argument, NULL, 'h' },
 		{ NULL, 0, NULL, 0 },
 	};
@@ -218,7 +239,7 @@ int main(int argc, char **argv)
 	struct bpf_link *link;
 	struct percept_cfg *c;
 	__u64 ecode;
-	int opt;
+	int opt, exit_kind;
 
 	libbpf_set_print(libbpf_print_fn);
 	signal(SIGINT, sigint_handler);
@@ -256,6 +277,7 @@ restart:
 		case OPT_SL_BG:	c->slice_bg_ns = strtoull(optarg, NULL, 10) * 1000; break;
 		case OPT_SL_BGP: c->slice_bg_pressure_ns = strtoull(optarg, NULL, 10) * 1000; break;
 		case OPT_NO_INFRA: skel->rodata->no_infra_list = true; break;
+		case OPT_NO_FOCUS: no_focus = true; break;
 		default:
 			fprintf(stderr, help_fmt, basename(argv[0]));
 			scx_percept__destroy(skel);
@@ -274,12 +296,15 @@ restart:
 			(unsigned long long)c->t_hi_ns / 1000, (unsigned long long)c->t_lo_ns / 1000,
 			c->n_hi, c->n_lo, (unsigned long long)c->window_ns / 1000, c->budget_pct,
 			(unsigned long long)c->floor_ns / 1000000, c->guard_slices, c->weight_boost);
+	skel->rodata->daemon_tgid = getpid();
 	if (!dry_run)
 		SCX_OPS_LOAD(skel, percept_ops, scx_percept, uei);
 	ecode = run(skel, &link);
+	exit_kind = skel->data->uei.kind;
 	scx_percept__destroy(skel);
 
 	if (UEI_ECODE_RESTART(ecode))
 		goto restart;
-	return 0;
+	/* SCX_EXIT_ERROR and above: the kernel aborted the scheduler (scx_error, stall, ...). */
+	return exit_kind >= 1024 ? 1 : 0;
 }

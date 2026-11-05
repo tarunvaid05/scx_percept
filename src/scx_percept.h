@@ -118,6 +118,23 @@ static inline int is_infra_comm(const char *comm)
 	return 0;
 }
 
+/* task_struct.flags bit: kernel thread (PF_KTHREAD in linux/sched.h). */
+#define PERCEPT_PF_KTHREAD 0x00200000U
+
+/*
+ * Tasks that are PERCEPTIBLE regardless of class_map: kernel threads, the
+ * scheduler daemon itself (@daemon_tgid, 0 = unset) and INFRA-listed comms.
+ */
+static inline int is_always_perceptible(unsigned int pflags, __u32 tgid,
+					__u32 daemon_tgid, int infra)
+{
+	if (pflags & PERCEPT_PF_KTHREAD)
+		return 1;
+	if (daemon_tgid && tgid == daemon_tgid)
+		return 1;
+	return infra ? 1 : 0;
+}
+
 /* Effective class of a class_map entry: stale entries decay to BACKGROUND. */
 static inline __u32 entry_class(const struct class_entry *e, __u64 now_ns, __u64 stale_ns)
 {

@@ -19,7 +19,8 @@ case "$ACTION:$SCHED" in
     echo $! > "$PIDFILE"
     ;;
   start:percept)
-    args=()
+    # --no-focus: the terminal driving the workload must not become perceptible
+    args=(--no-focus)
     [ -n "${PROBE_PID:-}" ] && args+=(--mark-pid "$PROBE_PID")
     # shellcheck disable=SC2206
     args+=(${SCX_PERCEPT_ARGS:-})
@@ -28,6 +29,13 @@ case "$ACTION:$SCHED" in
     ;;
   stop:eevdf|stop:nice19) ;;
   stop:bpfland|stop:percept)
+    # The run is only valid if our scheduler was still loaded at the end
+    # (an scx_error abort mid-run falls back to EEVDF silently).
+    ops="$(cat /sys/kernel/sched_ext/root/ops 2>/dev/null || true)"
+    if [ "$ops" != "$SCHED" ]; then
+      echo "$SCHED not loaded at stop (ops='$ops', state=$(cat /sys/kernel/sched_ext/state 2>/dev/null))" >&2
+      rc=1
+    fi
     if [ -f "$PIDFILE" ]; then
       kill -INT "$(cat "$PIDFILE")" 2>/dev/null
       for i in $(seq 50); do kill -0 "$(cat "$PIDFILE")" 2>/dev/null || break; sleep 0.1; done
@@ -50,4 +58,4 @@ if [ "$ACTION" = stop ]; then
     [ "$(cat /sys/kernel/sched_ext/state 2>/dev/null)" = disabled ] && break; sleep 0.1
   done
 fi
-exit 0
+exit "${rc:-0}"

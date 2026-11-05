@@ -127,6 +127,46 @@ out:
 	return count;
 }
 
+static const char *const launcher_comms[] = {
+	"systemd", "init", "gnome-shell", "gnome-terminal-", "kgx", "tmux: server",
+	"bash", "zsh", "fish", "sh", "dash", "ksh", NULL,
+};
+
+int proctree_is_launcher_comm(const char *comm)
+{
+	for (int i = 0; launcher_comms[i]; i++)
+		if (strcmp(comm, launcher_comms[i]) == 0)
+			return 1;
+	return 0;
+}
+
+pid_t proctree_climb(pid_t pid, int (*is_boundary)(pid_t ppid, const char *pcomm))
+{
+	for (int depth = 0; depth < 64; depth++) {
+		pid_t ppid = read_ppid(pid);
+		char pcomm[16];
+
+		if (ppid <= 1 || ppid == pid)
+			return pid;
+		if (proctree_comm(ppid, pcomm) < 0)
+			return pid;
+		if (is_boundary(ppid, pcomm))
+			return pid;
+		pid = ppid;
+	}
+	return pid;
+}
+
+static int default_boundary(pid_t ppid, const char *pcomm)
+{
+	return ppid == 1 || proctree_is_launcher_comm(pcomm);
+}
+
+pid_t proctree_app_root(pid_t pid)
+{
+	return proctree_climb(pid, default_boundary);
+}
+
 int proctree_comm(pid_t pid, char out[16])
 {
 	char path[64];
