@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Load scx_percept for a bounded time and capture evidence. Run as root:
-#   sudo bash scripts/load_once.sh [seconds]
+#   sudo bash scripts/load_once.sh [seconds] [scheduler args...]
 # Evidence lands in build/load-<timestamp>/ : sched.log, trace.log, state.log
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SECS="${1:-30}"
+SECS="${1:-30}"; shift || true
 OUT="$ROOT/build/load-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$OUT"
 [ "$(id -u)" -eq 0 ] || { echo "run as root"; exit 1; }
@@ -15,7 +15,7 @@ timeout -s INT 5 cat /sys/kernel/tracing/trace_pipe >/dev/null 2>&1 || true   # 
 timeout -s INT "$((SECS+5))" cat /sys/kernel/tracing/trace_pipe > "$OUT/trace.log" 2>&1 &
 TP=$!
 
-timeout -s INT "$SECS" "$ROOT/build/scx_percept" --verbose > "$OUT/sched.log" 2>&1 &
+timeout -s INT "$SECS" "$ROOT/build/scx_percept" --verbose "$@" > "$OUT/sched.log" 2>&1 &
 SP=$!
 sleep 3
 {

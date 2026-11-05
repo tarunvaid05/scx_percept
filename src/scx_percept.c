@@ -6,6 +6,7 @@
  * detach on SIGINT/SIGTERM. Signal polling (focus, audio) comes in Task 4.
  */
 #include <stdio.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -15,17 +16,20 @@
 #include <bpf/bpf.h>
 #include <scx/common.h>
 #include "scx_percept.h"
+#include "classmap.h"
 #include "scx_percept.skel.h"
 
 static const char help_fmt[] =
 "scx_percept: perceptibility-aware sched_ext scheduler.\n"
 "\n"
-"Usage: %s [--verbose]\n"
+"Usage: %s [--verbose] [--mark-pid PID]\n"
 "\n"
-"  -v, --verbose   Print libbpf debug messages\n"
-"  -h, --help      Display this help and exit\n";
+"  -m, --mark-pid PID   Mark process PID as PERCEPTIBLE (refreshed every second)\n"
+"  -v, --verbose        Print libbpf debug messages\n"
+"  -h, --help           Display this help and exit\n";
 
 static bool verbose;
+static __u32 mark_pid;
 static volatile int exit_req;
 
 static int libbpf_print_fn(enum libbpf_print_level level, const char *format, va_list args)
@@ -58,13 +62,14 @@ int main(int argc, char **argv)
 {
 	static const struct option long_opts[] = {
 		{ "verbose", no_argument, NULL, 'v' },
+		{ "mark-pid", required_argument, NULL, 'm' },
 		{ "help", no_argument, NULL, 'h' },
 		{ NULL, 0, NULL, 0 },
 	};
 	struct scx_percept *skel;
 	struct bpf_link *link;
 	__u64 ecode;
-	int opt;
+	int opt, map_fd;
 
 	libbpf_set_print(libbpf_print_fn);
 	signal(SIGINT, sigint_handler);
@@ -74,10 +79,13 @@ restart:
 	optind = 1;
 	skel = SCX_OPS_OPEN(percept_ops, scx_percept);
 
-	while ((opt = getopt_long(argc, argv, "vh", long_opts, NULL)) != -1) {
+	while ((opt = getopt_long(argc, argv, "vm:h", long_opts, NULL)) != -1) {
 		switch (opt) {
 		case 'v':
 			verbose = true;
+			break;
+		case 'm':
+			mark_pid = strtoul(optarg, NULL, 10);
 			break;
 		default:
 			fprintf(stderr, help_fmt, basename(argv[0]));
@@ -88,8 +96,12 @@ restart:
 
 	SCX_OPS_LOAD(skel, percept_ops, scx_percept, uei);
 	link = SCX_OPS_ATTACH(skel, percept_ops, scx_percept);
+	map_fd = bpf_map__fd(skel->maps.class_map);
 
 	while (!exit_req && !UEI_EXITED(skel, uei)) {
+		if (mark_pid &&
+		    classmap_set(map_fd, mark_pid, CLASS_PERCEPTIBLE, monotonic_now_ns()))
+			fprintf(stderr, "classmap_set(%u) failed: %s\n", mark_pid, strerror(errno));
 		print_stats(skel);
 		sleep(1);
 	}

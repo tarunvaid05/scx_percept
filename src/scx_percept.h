@@ -83,4 +83,49 @@ struct percept_stats {
 	.guard_slices = DEF_GUARD_SLICES,				\
 }
 
+/*
+ * Static INFRA allow-list: comms whose tasks are always PERCEPTIBLE. Kernel
+ * comm is TASK_COMM_LEN (16) bytes, NUL-terminated, so names longer than 15
+ * chars are compared truncated (mutter-x11-frames -> mutter-x11-fram).
+ */
+#define PERCEPT_COMM_LEN 16
+#define PERCEPT_NR_INFRA 8
+static const char percept_infra_comms[PERCEPT_NR_INFRA][PERCEPT_COMM_LEN] = {
+	"pipewire", "pipewire-pulse", "wireplumber", "gnome-shell",
+	"Xwayland", "dbus-daemon", "dbus-broker", "mutter-x11-fram",
+};
+
+/* BPF-safe: fixed-bound loops, no libc. @comm is a NUL-terminated char[16]. */
+static inline int is_infra_comm(const char *comm)
+{
+	int i, j;
+
+	for (i = 0; i < PERCEPT_NR_INFRA; i++) {
+		const char *want = percept_infra_comms[i];
+		int match = 1;
+
+		for (j = 0; j < PERCEPT_COMM_LEN - 1; j++) {
+			if (comm[j] != want[j]) {
+				match = 0;
+				break;
+			}
+			if (comm[j] == '\0')
+				break;
+		}
+		if (match)
+			return 1;
+	}
+	return 0;
+}
+
+/* Effective class of a class_map entry: stale entries decay to BACKGROUND. */
+static inline __u32 entry_class(const struct class_entry *e, __u64 now_ns, __u64 stale_ns)
+{
+	if (e->cls != CLASS_PERCEPTIBLE)
+		return CLASS_BACKGROUND;
+	if (now_ns - e->set_ns > stale_ns)
+		return CLASS_BACKGROUND;
+	return CLASS_PERCEPTIBLE;
+}
+
 #endif /* __SCX_PERCEPT_H */
