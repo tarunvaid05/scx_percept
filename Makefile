@@ -21,6 +21,7 @@ INCLUDES := -I $(LIBBPF_DIR)/include -I $(BUILD) -I src -I $(SCX_INCLUDE)
 LDLIBS := $(LIBBPF_A) -lelf -lz -ljansson
 
 # userspace sources shared with tests: everything in src/ except the loader
+HDRS := $(wildcard src/*.h)
 LIB_SRCS := $(filter-out src/scx_percept.c %.bpf.c,$(wildcard src/*.c))
 TEST_SRCS := $(wildcard tests/test_*.c)
 TEST_BINS := $(patsubst tests/%.c,$(BUILD)/%,$(TEST_SRCS))
@@ -32,16 +33,16 @@ all: $(BUILD)/scx_percept
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/scx_percept.bpf.o: src/scx_percept.bpf.c src/scx_percept.h | $(BUILD)
+$(BUILD)/scx_percept.bpf.o: src/scx_percept.bpf.c $(HDRS) | $(BUILD)
 	$(CLANG) $(BPF_CFLAGS) -c $< -o $@
 
 $(BUILD)/scx_percept.skel.h: $(BUILD)/scx_percept.bpf.o
 	$(BPFTOOL) gen skeleton $< name scx_percept > $@
 
-$(BUILD)/scx_percept: src/scx_percept.c src/scx_percept.h $(BUILD)/scx_percept.skel.h $(LIB_SRCS) $(LIBBPF_A)
+$(BUILD)/scx_percept: src/scx_percept.c $(HDRS) $(BUILD)/scx_percept.skel.h $(LIB_SRCS) $(LIBBPF_A)
 	$(CC) $(CFLAGS) $(INCLUDES) src/scx_percept.c $(LIB_SRCS) -o $@ $(LDLIBS)
 
-$(BUILD)/test_%: tests/test_%.c $(LIB_SRCS) src/scx_percept.h | $(BUILD)
+$(BUILD)/test_%: tests/test_%.c $(LIB_SRCS) $(HDRS) | $(BUILD)
 	$(CC) $(CFLAGS) $(INCLUDES) $< $(LIB_SRCS) -o $@ $(LDLIBS)
 
 test: $(TEST_BINS)

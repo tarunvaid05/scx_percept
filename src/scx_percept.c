@@ -18,6 +18,7 @@
 #include <scx/common.h>
 #include "scx_percept.h"
 #include "classmap.h"
+#include "detector.h"
 #include "pidset.h"
 #include "proctree.h"
 #include "signals.h"
@@ -159,9 +160,11 @@ static __u64 run(struct scx_percept *skel, struct bpf_link **link)
 static void print_stats(struct scx_percept *skel)
 {
 	const struct percept_stats *st = &skel->bss->stats;
+	const struct detector_state *det = &skel->bss->det;
 
-	printf("state=%s enq_percept=%llu enq_bg=%llu transitions=%llu guard_flagged=%llu budget_deferred=%llu\n",
+	printf("state=%s p95_us=%llu enq_percept=%llu enq_bg=%llu transitions=%llu guard_flagged=%llu budget_deferred=%llu\n",
 	       st->state == STATE_PRESSURE ? "PRESSURE" : "NORMAL",
+	       (unsigned long long)det->last_p95_ns / 1000,
 	       (unsigned long long)st->nr_enq_percept,
 	       (unsigned long long)st->nr_enq_bg,
 	       (unsigned long long)st->nr_transitions,

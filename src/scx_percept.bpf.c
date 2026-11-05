@@ -8,6 +8,7 @@
  */
 #include <scx/common.bpf.h>
 #include "scx_percept.h"
+#include "detector.h"
 
 char _license[] SEC("license") = "GPL";
 
@@ -23,6 +24,18 @@ struct percept_cfg cfg = PERCEPT_CFG_DEFAULTS;
 struct percept_stats stats;
 
 static u64 vtime_now;
+struct detector_state det;		/* read by userspace for the stats line */
+
+struct window_timer {
+	struct bpf_timer timer;
+};
+
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, u32);
+	__type(value, struct window_timer);
+} window_timer_map SEC(".maps");
 const volatile bool trace_enqueue;	/* --trace: bpf_printk per enqueue */
 
 /* tgid -> class, written by userspace (focus/audio pollers, --mark-pid). */
@@ -82,7 +95,7 @@ static u64 class_slice(u32 cls)
 	return cls == CLASS_PERCEPTIBLE ? cfg.slice_percept_ns : cfg.slice_bg_ns;
 }
 
-/* Classify @p, remember class and slice in its task_ctx, return the slice. */
+/* Classify @p, remember class, slice and queue time in its task_ctx, return the slice. */
 static u64 classify(struct task_struct *p, u32 *cls_out)
 {
 	struct task_ctx *tctx = lookup_task_ctx(p);
@@ -92,6 +105,7 @@ static u64 classify(struct task_struct *p, u32 *cls_out)
 	if (tctx) {
 		tctx->cls = cls;
 		tctx->slice_ns = slice;
+		tctx->enq_ns = bpf_ktime_get_ns();
 	}
 	*cls_out = cls;
 	return slice;
@@ -140,9 +154,20 @@ void BPF_STRUCT_OPS(percept_dispatch, s32 cpu, struct task_struct *prev)
 
 void BPF_STRUCT_OPS(percept_running, struct task_struct *p)
 {
+	struct task_ctx *tctx = lookup_task_ctx(p);
+
 	/* Global vtime only moves forward; racy across CPUs but self-correcting. */
 	if (time_before(vtime_now, p->scx.dsq_vtime))
 		vtime_now = p->scx.dsq_vtime;
+
+	/* Runqueue wait of perceptible, non-CPU-bound tasks feeds the detector. */
+	if (tctx && tctx->cls == CLASS_PERCEPTIBLE && !tctx->cpu_bound && tctx->enq_ns) {
+		u64 now = bpf_ktime_get_ns();
+
+		if (time_before(tctx->enq_ns, now))
+			detector_record(&det, now - tctx->enq_ns);
+		tctx->enq_ns = 0;
+	}
 }
 
 void BPF_STRUCT_OPS(percept_stopping, struct task_struct *p, bool runnable)
@@ -209,8 +234,23 @@ int BPF_PROG(percept_on_exec, struct task_struct *p, pid_t old_pid, struct linux
 	return 0;
 }
 
+/* Window timer: close the detector window every cfg.window_ns. */
+static int window_timerfn(void *map, int *key, struct bpf_timer *timer)
+{
+	u32 old = det.state, new;
+
+	new = detector_tick(&det, &cfg);
+	stats.state = new;
+	if (new != old)
+		__sync_fetch_and_add(&stats.nr_transitions, 1);
+	bpf_timer_start(timer, cfg.window_ns, 0);
+	return 0;
+}
+
 s32 BPF_STRUCT_OPS_SLEEPABLE(percept_init)
 {
+	struct bpf_timer *timer;
+	u32 key = 0;
 	int ret;
 
 	ret = scx_bpf_create_dsq(DSQ_SHARED, -1);
@@ -219,7 +259,12 @@ s32 BPF_STRUCT_OPS_SLEEPABLE(percept_init)
 		return ret;
 	}
 
-	return 0;
+	timer = bpf_map_lookup_elem(&window_timer_map, &key);
+	if (!timer)
+		return -ESRCH;
+	bpf_timer_init(timer, &window_timer_map, CLOCK_MONOTONIC);
+	bpf_timer_set_callback(timer, window_timerfn);
+	return bpf_timer_start(timer, cfg.window_ns, 0);
 }
 
 void BPF_STRUCT_OPS(percept_exit, struct scx_exit_info *ei)
