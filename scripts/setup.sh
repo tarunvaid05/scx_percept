@@ -23,6 +23,13 @@ echo "== vmlinux.h"
 mkdir -p "$ROOT/build"
 bpftool btf dump file /sys/kernel/btf/vmlinux format c > "$ROOT/build/vmlinux.h"
 
+echo "== kernel example schedulers (reference only)"
+mkdir -p "$ROOT/third_party/kernel-examples"
+for f in scx_simple.bpf.c scx_simple.c scx_qmap.bpf.c include/scx/user_exit_info.h; do
+  [ -f "$ROOT/third_party/kernel-examples/$(basename "$f")" ] || \
+    curl -sfL "https://raw.githubusercontent.com/torvalds/linux/v7.0/tools/sched_ext/$f" -o "$ROOT/third_party/kernel-examples/$(basename "$f")"
+done
+
 echo "== checks"
 fail=0
 for t in clang bpftool bpftrace stress-ng; do command -v "$t" >/dev/null || { echo "missing: $t"; fail=1; }; done

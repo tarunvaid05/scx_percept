@@ -91,7 +91,7 @@ Defaults as `#define`s from Global Constraints (`DEF_SLICE_PERCEPT_NS 1000000ULL
 
 - [ ] **Step 4: Write `src/scx_percept.bpf.c` as a minimal global-FIFO scheduler**
 
-Copy structure of `third_party/scx/scheds/c/scx_simple.bpf.c` (or kernel `tools/sched_ext/scx_simple.bpf.c`): one shared DSQ, `select_cpu`, `enqueue`, `dispatch`, `init`, `exit`. Add `bpf_printk("scx_percept enqueue pid=%d", p->pid)` in `ops.enqueue` (temporary; removed in Task 5). `SCX_OPS_DEFINE(percept_ops, ..., .name = "percept")`.
+Copy structure of `third_party/kernel-examples/scx_simple.bpf.c` (kernel v7.0 example, fetched by setup; scx repo no longer ships C examples): one shared DSQ, `select_cpu`, `enqueue`, `dispatch`, `init`, `exit`. Add `bpf_printk("scx_percept enqueue pid=%d", p->pid)` in `ops.enqueue` (temporary; removed in Task 5). `SCX_OPS_DEFINE(percept_ops, ..., .name = "percept")`.
 
 - [ ] **Step 5: Write `src/scx_percept.c` loader**
 
