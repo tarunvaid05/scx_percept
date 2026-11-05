@@ -4,11 +4,17 @@
  *
  * NORMAL state: one shared vtime-ordered DSQ. Perceptible tasks get a short
  * slice (1 ms) and a weight boost (4x); background tasks a long slice (10 ms).
- * Structure follows the kernel's tools/sched_ext/scx_simple.bpf.c.
+ *
+ * PRESSURE state (detector says perceptible tasks are waiting too long):
+ * perceptible tasks go to a strict-priority DSQ consumed first, wakeups
+ * preempt a CPU running background work, and background dispatch is limited
+ * by a token bucket (cfg.budget_pct of all CPUs) with a per-task progress
+ * floor (one dispatch per cfg.floor_ns).
  */
 #include <scx/common.bpf.h>
 #include "scx_percept.h"
 #include "detector.h"
+#include "budget.h"
 
 char _license[] SEC("license") = "GPL";
 
@@ -18,7 +24,12 @@ UEI_DEFINE(uei);
  * Built-in DSQs such as SCX_DSQ_GLOBAL cannot be used as priority queues, so a
  * custom DSQ with id 0 is created in ops.init and used for everything.
  */
-#define DSQ_SHARED 0
+#define DSQ_SHARED	0	/* vtime-ordered, everyone in NORMAL; background in PRESSURE */
+#define DSQ_PERCEPT	1	/* vtime-ordered, perceptible tasks in PRESSURE */
+
+#define CLS_NONE	2	/* cpu_ctx.running_cls: idle or unknown */
+#define MAX_CPUS	256
+#define DISPATCH_SCAN	8	/* background candidates examined per dispatch */
 
 struct percept_cfg cfg = PERCEPT_CFG_DEFAULTS;
 struct percept_stats stats;
@@ -50,6 +61,7 @@ struct task_ctx {
 	u32	cls;		/* class at last enqueue */
 	u64	slice_ns;	/* slice handed out at last enqueue */
 	u64	enq_ns;		/* last enqueue timestamp */
+	u64	last_run_ns;	/* last time the task went on-CPU (floor) */
 	u32	full_slices;	/* consecutive exhausted slices (guard, Task 8) */
 	u8	cpu_bound;	/* guard flag (Task 8) */
 	u8	infra;		/* permanent: comm on the INFRA list */
@@ -65,6 +77,86 @@ struct {
 static struct task_ctx *lookup_task_ctx(struct task_struct *p)
 {
 	return bpf_task_storage_get(&task_ctx_stor, p, 0, 0);
+}
+
+struct cpu_ctx {
+	u32 running_cls;	/* class of the current task, CLS_NONE if idle */
+};
+
+struct {
+	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, u32);
+	__type(value, struct cpu_ctx);
+} cpu_ctx_map SEC(".maps");
+
+static struct cpu_ctx *lookup_cpu_ctx(s32 cpu)
+{
+	u32 key = 0;
+
+	return bpf_map_lookup_percpu_elem(&cpu_ctx_map, &key, cpu);
+}
+
+static void set_running_cls(s32 cpu, u32 cls)
+{
+	struct cpu_ctx *cctx = lookup_cpu_ctx(cpu);
+
+	if (cctx)
+		cctx->running_cls = cls;
+}
+
+/* Background token bucket, shared by all CPUs. */
+struct budget_slot {
+	struct bpf_spin_lock lock;
+	struct budget b;
+};
+
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, u32);
+	__type(value, struct budget_slot);
+} budget_map SEC(".maps");
+
+static u32 nr_cpus;
+
+static bool in_pressure(void)
+{
+	return det.state == STATE_PRESSURE;
+}
+
+/* Refill, then try to take @ns for one background dispatch. */
+static bool budget_try_take(u64 ns)
+{
+	struct budget_slot *bs;
+	u32 key = 0;
+	u64 now = bpf_ktime_get_ns();
+	int ok;
+
+	bs = bpf_map_lookup_elem(&budget_map, &key);
+	if (!bs)
+		return true;
+	bpf_spin_lock(&bs->lock);
+	budget_refill(&bs->b, now, cfg.budget_pct, nr_cpus, cfg.window_ns);
+	ok = budget_take(&bs->b, ns);
+	bpf_spin_unlock(&bs->lock);
+	return ok;
+}
+
+/* Return unused slice time to the bucket. */
+static void budget_refund(u64 ns)
+{
+	struct budget_slot *bs;
+	u32 key = 0;
+
+	bs = bpf_map_lookup_elem(&budget_map, &key);
+	if (!bs)
+		return;
+	bpf_spin_lock(&bs->lock);
+	bs->b.tokens_ns += ns;
+	if (bs->b.tokens_ns > bs->b.cap_ns)
+		bs->b.tokens_ns = bs->b.cap_ns;
+	bpf_spin_unlock(&bs->lock);
 }
 
 static void refresh_infra(struct task_struct *p, struct task_ctx *tctx)
@@ -92,7 +184,33 @@ static u32 task_class(struct task_struct *p)
 
 static u64 class_slice(u32 cls)
 {
-	return cls == CLASS_PERCEPTIBLE ? cfg.slice_percept_ns : cfg.slice_bg_ns;
+	if (cls == CLASS_PERCEPTIBLE)
+		return cfg.slice_percept_ns;
+	return in_pressure() ? cfg.slice_bg_pressure_ns : cfg.slice_bg_ns;
+}
+
+/* Perceptible, not CPU-bound: gets the strict queue and preemption in PRESSURE. */
+static bool strict_eligible(const struct task_ctx *tctx, u32 cls)
+{
+	return cls == CLASS_PERCEPTIBLE && tctx && !tctx->cpu_bound;
+}
+
+/* Kick one CPU currently running background work so @p can take it. */
+static void preempt_a_background_cpu(void)
+{
+	s32 cpu;
+
+	bpf_for(cpu, 0, nr_cpus) {
+		struct cpu_ctx *cctx;
+
+		if (cpu >= MAX_CPUS)
+			break;
+		cctx = lookup_cpu_ctx(cpu);
+		if (cctx && cctx->running_cls == CLASS_BACKGROUND) {
+			scx_bpf_kick_cpu(cpu, SCX_KICK_PREEMPT);
+			return;
+		}
+	}
 }
 
 /* Classify @p, remember class, slice and queue time in its task_ctx, return the slice. */
@@ -122,6 +240,11 @@ s32 BPF_STRUCT_OPS(percept_select_cpu, struct task_struct *p, s32 prev_cpu, u64 
 		u64 slice = classify(p, &cls);
 
 		scx_bpf_dsq_insert(p, SCX_DSQ_LOCAL, slice, 0);
+	} else if (in_pressure()) {
+		struct task_ctx *tctx = lookup_task_ctx(p);
+
+		if (strict_eligible(tctx, task_class(p)))
+			preempt_a_background_cpu();
 	}
 
 	return cpu;
@@ -144,26 +267,73 @@ void BPF_STRUCT_OPS(percept_enqueue, struct task_struct *p, u64 enq_flags)
 	if (time_before(vtime, vtime_now - slice))
 		vtime = vtime_now - slice;
 
-	scx_bpf_dsq_insert_vtime(p, DSQ_SHARED, slice, vtime, enq_flags);
+	if (in_pressure() && strict_eligible(lookup_task_ctx(p), cls))
+		scx_bpf_dsq_insert_vtime(p, DSQ_PERCEPT, slice, vtime, enq_flags);
+	else
+		scx_bpf_dsq_insert_vtime(p, DSQ_SHARED, slice, vtime, enq_flags);
+}
+
+/*
+ * PRESSURE: a background task may run only if the bucket pays for its slice
+ * or it has not run for cfg.floor_ns (progress floor). Perceptible tasks in
+ * the shared queue (CPU-bound flagged ones) are always eligible.
+ */
+static bool dispatch_shared_pressure(s32 cpu)
+{
+	struct task_struct *p;
+	u64 now = bpf_ktime_get_ns();
+	int scanned = 0;
+
+	bpf_for_each(scx_dsq, p, DSQ_SHARED, 0) {
+		struct task_ctx *tctx = lookup_task_ctx(p);
+		bool eligible = true;
+
+		if (scanned++ >= DISPATCH_SCAN)
+			break;
+		if (tctx && tctx->cls == CLASS_BACKGROUND) {
+			bool floor = tctx->last_run_ns + cfg.floor_ns <= now;
+
+			eligible = floor || budget_try_take(tctx->slice_ns);
+		}
+		if (!eligible) {
+			__sync_fetch_and_add(&stats.nr_budget_deferred, 1);
+			continue;
+		}
+		if (scx_bpf_dsq_move(BPF_FOR_EACH_ITER, p, SCX_DSQ_LOCAL, 0))
+			return true;
+	}
+	return false;
 }
 
 void BPF_STRUCT_OPS(percept_dispatch, s32 cpu, struct task_struct *prev)
 {
-	scx_bpf_dsq_move_to_local(DSQ_SHARED, 0);
+	/* Always drain the strict queue first: it may hold tasks enqueued just before a transition. */
+	if (scx_bpf_dsq_move_to_local(DSQ_PERCEPT, 0))
+		return;
+	if (in_pressure())
+		dispatch_shared_pressure(cpu);
+	else
+		scx_bpf_dsq_move_to_local(DSQ_SHARED, 0);
 }
 
 void BPF_STRUCT_OPS(percept_running, struct task_struct *p)
 {
 	struct task_ctx *tctx = lookup_task_ctx(p);
+	u64 now = bpf_ktime_get_ns();
 
 	/* Global vtime only moves forward; racy across CPUs but self-correcting. */
 	if (time_before(vtime_now, p->scx.dsq_vtime))
 		vtime_now = p->scx.dsq_vtime;
 
+	if (tctx) {
+		tctx->last_run_ns = now;
+		/* CPU-bound perceptible tasks count as background for preemption purposes. */
+		set_running_cls(bpf_get_smp_processor_id(),
+				strict_eligible(tctx, tctx->cls) ? CLASS_PERCEPTIBLE : CLASS_BACKGROUND);
+	}
+
 	/* Runqueue wait of perceptible, non-CPU-bound tasks feeds the detector. */
 	if (tctx && tctx->cls == CLASS_PERCEPTIBLE && !tctx->cpu_bound && tctx->enq_ns) {
-		u64 now = bpf_ktime_get_ns();
-
 		if (time_before(tctx->enq_ns, now))
 			detector_record(&det, now - tctx->enq_ns);
 		tctx->enq_ns = 0;
@@ -183,6 +353,11 @@ void BPF_STRUCT_OPS(percept_stopping, struct task_struct *p, bool runnable)
 		weight = 1;
 	/* Charge execution time scaled by inverse weight. */
 	p->scx.dsq_vtime += used * 100 / weight;
+
+	set_running_cls(bpf_get_smp_processor_id(), CLS_NONE);
+	/* Background slice paid for but not used goes back to the bucket. */
+	if (in_pressure() && tctx && tctx->cls == CLASS_BACKGROUND && p->scx.slice)
+		budget_refund(p->scx.slice);
 }
 
 void BPF_STRUCT_OPS(percept_enable, struct task_struct *p)
@@ -243,6 +418,20 @@ static int window_timerfn(void *map, int *key, struct bpf_timer *timer)
 	stats.state = new;
 	if (new != old)
 		__sync_fetch_and_add(&stats.nr_transitions, 1);
+
+	/*
+	 * Deferred background tasks wait in DSQ_SHARED with no event to wake an
+	 * idle CPU once the bucket refills or the floor expires: nudge idle CPUs.
+	 */
+	if (new == STATE_PRESSURE && scx_bpf_dsq_nr_queued(DSQ_SHARED) > 0) {
+		s32 cpu;
+
+		bpf_for(cpu, 0, nr_cpus) {
+			if (cpu >= MAX_CPUS)
+				break;
+			scx_bpf_kick_cpu(cpu, SCX_KICK_IDLE);
+		}
+	}
 	bpf_timer_start(timer, cfg.window_ns, 0);
 	return 0;
 }
@@ -258,6 +447,14 @@ s32 BPF_STRUCT_OPS_SLEEPABLE(percept_init)
 		scx_bpf_error("failed to create DSQ %d (%d)", DSQ_SHARED, ret);
 		return ret;
 	}
+	ret = scx_bpf_create_dsq(DSQ_PERCEPT, -1);
+	if (ret) {
+		scx_bpf_error("failed to create DSQ %d (%d)", DSQ_PERCEPT, ret);
+		return ret;
+	}
+	nr_cpus = scx_bpf_nr_cpu_ids();
+	if (nr_cpus > MAX_CPUS)
+		nr_cpus = MAX_CPUS;
 
 	timer = bpf_map_lookup_elem(&window_timer_map, &key);
 	if (!timer)
