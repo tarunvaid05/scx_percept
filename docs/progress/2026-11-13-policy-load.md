@@ -34,3 +34,20 @@ First three:
 `guard_flagged=2` with no `--mark-pid`: two always-perceptible tasks (kthread or INFRA comm) ran
 8 consecutive exhausted slices and were flagged CPU-bound. Expected under the guard's semantics;
 identify which tasks during the Task 8 gate.
+
+# 2026-11-13: Task 9 gate (eval harness end to end under PRESSURE)
+
+Command: `sudo eval/run.sh percept eval/workloads/stress.sh 1` (24 stress-ng workers on 12 threads, 30 s).
+Row appended to `eval/results/2026-11-13.csv` (gitignored):
+
+```
+sched,workload,run,p50,p95,p99,fg_n,bg_throughput,transitions,xruns,tag
+percept,stress,1,2.5,31.2,336.0,22176,5264.48,51,0,
+```
+
+- fg_probe wake-to-run latency (us): p50 2.5, p95 31.2, p99 336.0 over 22176 samples (>= MIN_N 100).
+- `transitions=51`: detector entered/left PRESSURE ~25 times in 30 s. Gate passes (> 0), but the
+  rate suggests the exit hysteresis (n_lo=20 windows = 200 ms) is short for a saturating workload;
+  candidate for the Task 10 sweep (`n-lo`, `t-lo-us`).
+- xruns 0 (PipeWire reachable via SUDO_UID).
+- No baseline row yet: `eval/baselines.sh` (eevdf, nice19, bpfland) still to run for the comparison.
