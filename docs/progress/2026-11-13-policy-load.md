@@ -96,3 +96,14 @@ Plots: `docs/progress/figs/latency_by_sched.png`, `docs/progress/figs/tradeoff_t
   Task 9 gate. Next sweep: `n-lo` (exit hysteresis) and `t-lo-us`.
 - Candidate default change: t_hi 2000 -> 1000 us (same p95, better p99, -4 % bg throughput). Not applied
   yet; decide after the n-lo sweep since the two interact.
+
+# 2026-11-13: progress-report screenshot (Task 2 step 3)
+
+`docs/progress/2026-11-13-callback.png`. Left: `sudo timeout -s INT 30 ./build/scx_percept --verbose --trace`
+(libbpf load log, per-second stats line). Right: `/sys/kernel/sched_ext/root/ops` = `percept` and eight
+`bpf_trace_printk: scx_percept enqueue pid=... cls=...` lines from `ops.enqueue` via trace_pipe.
+
+Observation: one NORMAL -> PRESSURE -> NORMAL cycle on an otherwise idle desktop (enq_bg jumped 55 -> 1212
+in one second, `budget_deferred=3827`), coinciding with the screenshot tool / shell burst. Stats line showed
+`p95_us=0` while in PRESSURE: the printed p95 is the current window's snapshot, not the value that triggered
+entry. Follow-up: print the triggering p95 or a max-since-last-print.
