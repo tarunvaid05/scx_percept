@@ -31,12 +31,14 @@ Workloads: `stress.sh` (2x nproc stress-ng), `build_loop.sh` (parallel cc of
 
 ## scx_bpfland baseline
 
-Needs the Rust toolchain (no sudo):
+Needs the Rust toolchain (no sudo) and clang >= 19 (`bpf_addr_space_cast`;
+Ubuntu 24.04 ships clang 18 as `clang`, so install clang-19 with sudo):
 
 ```
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
 source ~/.cargo/env
-cd third_party/scx && cargo build --release -p scx_bpfland
+sudo apt install -y clang-19 llvm-19
+cd third_party/scx && BPF_CLANG=clang-19 cargo build --release -p scx_bpfland
 ```
 
 `eval/baselines.sh` looks for `third_party/scx/target/release/scx_bpfland`
