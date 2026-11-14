@@ -1,0 +1,212 @@
+# scx_percept Follow-ups Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Finish every non-gated item from the Nov 13 progress report's "Remaining Work" list so the only work left needs root on the user's desktop.
+
+**Architecture:** Same layout as the main plan: header-only pure-C policy units (`src/*.h`) shared by BPF and unit tests, a libbpf loader (`src/scx_percept.c`), a bash/bpftrace/python harness under `eval/`. New work adds a guard-state struct with fork inheritance and a two-threshold clear rule, a fixed-size transition log in BPF bss drained by the loader, a fairness workload plus Jain's index in the CSV, a Chrome frame-time probe over the DevTools protocol, the deferred review minors that are cheap, the scx_bpfland baseline binary, and the final-report skeleton.
+
+**Tech Stack:** C (clang BPF, cc), bash, Python 3.12 (stdlib + matplotlib), bpftrace, Rust stable (scx_bpfland only), LaTeX (usenix template).
+
+**Spec:** `docs/superpowers/specs/2026-10-28-perceptibility-scheduler-design.md`; "Remaining Work" in `progress/progress.tex`; deferred minors in `.superpowers/sdd/2026-11-04-scx-percept/final-review.md`.
+
+## Global Constraints
+
+- HARD RULE: never load a sched_ext scheduler or run `sudo` in this session. Steps marked GATE are run by the user; record their evidence afterwards.
+- Policy logic lives in header-only units testable with `make test` (plain `cc`), BPF files only glue.
+- CSV schema: `sched,workload,run,p50,p95,p99,fg_n,bg_throughput,transitions,xruns,jain,tag` after Task 3 (`jain` empty when a workload has no per-tree metric).
+- Defaults from the spec stay: guard threshold 8 exhausted slices; new clear threshold 4 short slices (tunable `--guard-clear-slices`).
+- Every commit: `make` and `make test` pass.
+
+## Review Focus
+
+1. Flagged perceptible task forks a child (make -> cc1): child must start flagged, not boosted. Test: `test_guard_inherit_copies_flag` (Task 1).
+2. Flagged task preempted once (short slice from a kick) must not lose the flag; 4 consecutive short slices must. Test: `test_guard_clear_needs_n_short` (Task 1).
+3. Transition log overflow (more than 256 transitions between drains) must report loss, never read garbage. Test: `test_translog_overflow` (Task 2).
+4. Jain's index with one tree, all-zero trees or empty input must not divide by zero. Test: `tests/test_jain.py` (Task 3).
+5. `--t-lo-us` >= `--t-hi-us` or a non-numeric value must be rejected before load. Test: `test_cfg_validate` (Task 5).
+
+---
+
+### Task 1: Guard hardening — fork inheritance and N-short-slice clear
+
+**Files:**
+- Modify: `src/guard.h`, `tests/test_guard.c`, `src/scx_percept.h` (cfg field + default + CFG_DEFAULTS), `src/scx_percept.bpf.c` (task_ctx, stopping, init_task), `src/scx_percept.c` (`--guard-clear-slices`, help, verbose cfg line)
+
+**Interfaces:**
+- Produces: `struct guard_state { __u32 full_slices; __u32 short_slices; __u8 cpu_bound; }` in `guard.h`.
+- `static inline int guard_update(struct guard_state *g, int slice_exhausted, __u32 threshold, __u32 clear_threshold)` returns new `cpu_bound`. Exhausted slice: `short_slices = 0`, `full_slices++` (saturating), flag when `full_slices >= threshold`. Short slice: `full_slices = 0`; if flagged, `short_slices++` and clear flag (and `short_slices = 0`) only when `short_slices >= clear_threshold`; if not flagged, nothing else.
+- `static inline void guard_inherit(struct guard_state *child, const struct guard_state *parent)`: child = `{ .cpu_bound = parent->cpu_bound, .full_slices = parent->cpu_bound ? threshold-agnostic copy of parent->full_slices : 0, .short_slices = 0 }` — copy `full_slices` and `cpu_bound`, zero `short_slices`.
+- `cfg.guard_clear_slices` (`__u32`, `DEF_GUARD_CLEAR_SLICES 4U`). CLI `--guard-clear-slices N`, rejected when 0.
+- BPF `task_ctx` replaces `full_slices`/`cpu_bound` with `struct guard_state guard;` — every `tctx->cpu_bound` reader becomes `tctx->guard.cpu_bound` (`strict_eligible`, `running`, `stopping`).
+
+- [ ] **Step 1: Rewrite `tests/test_guard.c` for the new interface**
+
+Keep the five existing tests ported to `struct guard_state` (clear-on-sleep tests now use `clear_threshold = 1` to keep their meaning), add:
+
+```c
+static void test_guard_clear_needs_n_short(void)
+{
+	struct guard_state g = { 0 };
+	for (int i = 0; i < 8; i++) guard_update(&g, 1, 8, 4);
+	CHECK(g.cpu_bound == 1);
+	for (int i = 0; i < 3; i++) CHECK(guard_update(&g, 0, 8, 4) == 1);  /* preempt kicks: still flagged */
+	CHECK(guard_update(&g, 1, 8, 4) == 1 && g.short_slices == 0);    /* one full slice resets the short streak */
+	for (int i = 0; i < 3; i++) CHECK(guard_update(&g, 0, 8, 4) == 1);
+	CHECK(guard_update(&g, 0, 8, 4) == 0);                            /* 4th consecutive short slice clears */
+	CHECK(g.cpu_bound == 0 && g.full_slices == 0 && g.short_slices == 0);
+}
+static void test_guard_short_streak_only_counts_when_flagged(void)
+{
+	struct guard_state g = { 0 };
+	for (int i = 0; i < 5; i++) guard_update(&g, 0, 8, 4);
+	CHECK(g.short_slices == 0 && g.cpu_bound == 0);
+}
+static void test_guard_inherit_copies_flag(void)
+{
+	struct guard_state parent = { .full_slices = 9, .short_slices = 2, .cpu_bound = 1 }, child;
+	guard_inherit(&child, &parent);
+	CHECK(child.cpu_bound == 1 && child.full_slices == 9 && child.short_slices == 0);
+	struct guard_state calm = { .full_slices = 3 }, c2;
+	guard_inherit(&c2, &calm);
+	CHECK(c2.cpu_bound == 0 && c2.full_slices == 3);
+}
+```
+
+- [ ] **Step 2: `make test`** → FAIL (compile error: `struct guard_state` undefined).
+- [ ] **Step 3: Implement `guard.h` per Interfaces; add `guard_clear_slices` to `percept_cfg`, default and `PERCEPT_CFG_DEFAULTS`.**
+- [ ] **Step 4: BPF: `task_ctx.guard`; `stopping` calls `guard_update(&tctx->guard, guard_slice_exhausted(ran, tctx->slice_ns), cfg.guard_slices, cfg.guard_clear_slices)`; in `percept_init_task` on `args->fork`, fetch the parent task with `bpf_task_from_pid(p->pid == tgid ? ptgid : tgid)` (process: real parent; thread: group leader), `bpf_task_storage_get(&task_ctx_stor, parent, 0, 0)`, `guard_inherit(&tctx->guard, &ptctx->guard)` when non-NULL, `bpf_task_release(parent)`. Keep the existing class_map inheritance.**
+- [ ] **Step 5: Loader: `OPT_GUARD_CLEAR`, long option `guard-clear-slices`, help line `      --guard-clear-slices N  short slices before the CPU-bound flag clears (4)`, validation `!c->guard_clear_slices` joins the invalid-value check, verbose cfg line prints `guard_clear=%u`.**
+- [ ] **Step 6: `make && make test`** → all OK; `./build/scx_percept --help | grep guard-clear` prints the line.
+- [ ] **Step 7: Commit** `feat: guard flag inherited at fork, cleared only after N short slices`
+
+---
+
+### Task 2: Transition log and state timeline plot
+
+**Files:**
+- Create: `src/translog.h`, `tests/test_translog.c`
+- Modify: `src/scx_percept.bpf.c` (window_timerfn), `src/scx_percept.c` (drain + print), `eval/run.sh` (keep log), `eval/plot.py` (`state_timeline.png`), `tests/test_plot.py`, `eval/README.md`
+
+**Interfaces:**
+- `translog.h`: `#define TRANSLOG_SIZE 256`; `struct translog_entry { __u64 ts_ns; __u32 state; __u32 pad; }`; `struct translog { struct translog_entry e[TRANSLOG_SIZE]; __u64 head; }` (head = total entries ever written).
+- `static inline void translog_push(struct translog *l, __u64 ts_ns, __u32 state)` writes `e[head % SIZE]` then `head++`.
+- `static inline int translog_drain(const struct translog *l, __u64 *seen, struct translog_entry *out, int max, __u64 *lost)`: copies entries `[*seen, head)` oldest first into `out` (at most `max`), advances `*seen`; if `head - *seen > TRANSLOG_SIZE`, sets `*lost = head - *seen - TRANSLOG_SIZE`, skips those and copies the newest SIZE. Returns count copied.
+- BPF: global `struct translog translog;` in bss; `window_timerfn` pushes `(bpf_ktime_get_ns(), new)` on `new != old`.
+- Loader: every tick (100 ms) drains and prints `transition t_ms=<(ts - start_ns)/1e6 as %.1f> state=<NORMAL|PRESSURE>`; `start_ns` = `monotonic_now_ns()` captured right before `SCX_OPS_ATTACH` (same clock as `bpf_ktime_get_ns`). On loss prints `transition lost=<n>`.
+- `run.sh`: after each run copies `$TMP/sched.log` to `eval/results/logs/<date>/<sched>_<wname>_<run>[_<tag with / and = replaced by ->].log` (only when the file is non-empty).
+- `plot.py results.csv outdir/ [logdir/]`: with a third argument, `state_timeline.png` — one row per log file, step plot of state (0 NORMAL, 1 PRESSURE) vs t_ms, file stem as row label; at most 12 rows (newest first).
+
+- [ ] **Step 1: Write `tests/test_translog.c`**: `test_translog_push_drain` (push 3, drain gets 3 in order, second drain gets 0), `test_translog_overflow` (push 300, drain with max 512 returns 256, `lost == 44`, first returned ts is entry 44's), `test_translog_drain_max` (push 10, drain max 4 twice then 2 → 4,4,2 with `seen` advancing).
+- [ ] **Step 2: Add `python3 tests/test_plot.py` case `test_timeline_from_logs`**: writes `logdir/percept_stress_1.log` with lines `state=NORMAL ...` (ignored), `transition t_ms=1200.0 state=PRESSURE`, `transition t_ms=3400.5 state=NORMAL`; runs plot.py with the third arg; asserts `state_timeline.png` > 1000 bytes. Update `HEADER` to include `jain` (Task 3 schema) now, so the header is edited once.
+- [ ] **Step 3: `make test`** → FAIL (translog.h missing; timeline test fails).
+- [ ] **Step 4: Implement `translog.h`, BPF push, loader drain/print, `run.sh` log copy, `plot.py` timeline.**
+- [ ] **Step 5: `make && make test`** → OK. `eval/plot.py` with no third arg still produces the two existing figures (test keeps passing).
+- [ ] **Step 6: README: document `transition` lines, `eval/results/logs/`, third plot argument.**
+- [ ] **Step 7: Commit** `feat: transition log in BPF, per-run scheduler logs, state timeline plot`
+
+---
+
+### Task 3: Fairness workload and Jain's index
+
+**Files:**
+- Create: `eval/workloads/fair.sh`, `eval/jain.py`, `tests/test_jain.py`
+- Modify: `eval/run.sh` (header, `jain` column), `eval/plot.py` (`load` tolerates missing column), `eval/README.md`, `docs/progress/2026-11-13-results.csv` untouched
+
+**Interfaces:**
+- `jain.py`: `def jain(xs: list[float]) -> float` = `(sum x)^2 / (n * sum x^2)`; returns `1.0` for n == 1, `0.0` for empty or all-zero. CLI: reads one number per line on stdin, prints `%.4f`.
+- `fair.sh`: `TREES` (default 4) independent `stress-ng --cpu $(( 2*nproc/TREES ))` instances, each under its own `bash -c` so each is a separate process tree; `$WORK_PIDS` lists every tree root; `$WORK_METRIC` = total bogo-ops/s; `$WORK_METRIC.trees` = one bogo-ops/s line per tree.
+- `run.sh`: `jain=$( [ -s "$WORK_METRIC.trees" ] && python3 eval/jain.py < "$WORK_METRIC.trees" || echo "")`; header and row gain `jain` before `tag`; `WORK_METRIC.trees` truncated at run start.
+
+- [ ] **Step 1: `tests/test_jain.py`**: `[1,1,1,1] -> 1.0`; `[4,0,0,0] -> 0.25`; `[3,1] -> 0.8`; `[] -> 0.0`; `[0,0] -> 0.0`; `[7] -> 1.0`; CLI round trip prints `0.8000` for `3\n1\n`.
+- [ ] **Step 2: `make test`** → FAIL (module missing).
+- [ ] **Step 3: Implement `jain.py`, `fair.sh`, `run.sh` changes, `plot.py` tolerance (`r.get("jain")`).**
+- [ ] **Step 4: Non-root check**: `DURATION=3 WORK_PIDS=/tmp/p WORK_METRIC=/tmp/m bash eval/workloads/fair.sh` (scratchpad paths) writes 4 lines to `/tmp/m.trees` and a total to `/tmp/m`; `make test` OK.
+- [ ] **Step 5: README: `fair.sh`, `jain` column.**
+- [ ] **Step 6: Commit** `feat: fairness workload with per-tree throughput and Jain's index`
+
+---
+
+### Task 4: Chrome frame-time probe
+
+**Files:**
+- Create: `eval/chrome/anim.html`, `eval/chrome/frames.py`, `eval/run_chrome.sh`, `tests/test_frames.py`
+- Modify: `eval/README.md`
+
+**Interfaces:**
+- `anim.html`: canvas animation; each `requestAnimationFrame` draws ~200 moving rectangles and records `performance.now()` deltas into `window.__frames` (array of ms); `window.__start()` clears and begins, `window.__stop()` returns the array.
+- `frames.py --port 9222 --duration S --out frames.csv [--label L]`: stdlib-only DevTools client (HTTP `GET /json` for the page target's `webSocketDebuggerUrl`, minimal RFC 6455 text-frame client with masking), `Runtime.evaluate` `__start()`, sleep S, `Runtime.evaluate` `JSON.stringify(__stop())` with `returnByValue`, then appends `label,p50,p95,p99,n,long_frames` (ms, `long_frames` = count > 33.3 ms) to `--out`. Pure functions `percentiles(xs)` and `summarize(xs) -> dict` importable without a running Chrome. `--chrome-pid` not needed: the caller marks Chrome.
+- `run_chrome.sh SCHED RUNS` (root): launches `google-chrome --user-data-dir=<tmp> --remote-debugging-port=9222 --new-window file://.../anim.html` as the desktop user (`sudo -u #SUDO_UID` with the user's `DISPLAY`/`WAYLAND_DISPLAY`/`XDG_RUNTIME_DIR`), waits for `/json`, then per run: `baselines.sh start $SCHED` with `PROBE_PID` = Chrome's browser pid (percept marks the whole tree), starts `eval/workloads/stress.sh`, runs `frames.py --duration $DURATION`, stops workload and scheduler. CSV `eval/results/<date>-frames.csv` header `sched,run,p50,p95,p99,n,long_frames`.
+
+- [ ] **Step 1: `tests/test_frames.py`**: imports `eval/chrome/frames.py` as module (`importlib` by path): `summarize([16.7]*99 + [50.0])` → `p50 == 16.7`, `long_frames == 1`, `n == 100`; `summarize([])` → zeros; websocket frame encode/decode round trip for a 200-byte text payload (`ws_encode_text` / `ws_decode`), and a 70000-byte payload (8-byte length form).
+- [ ] **Step 2: `make test`** → FAIL.
+- [ ] **Step 3: Implement `frames.py`, `anim.html`, `run_chrome.sh`.**
+- [ ] **Step 4: Headless smoke test (no root)**: `google-chrome --headless=new --remote-debugging-port=9333 --user-data-dir=<scratch> file://$PWD/eval/chrome/anim.html &` then `python3 eval/chrome/frames.py --port 9333 --duration 3 --out <scratch>/f.csv --label smoke`; the CSV row has `n >= 60`. Kill Chrome.
+- [ ] **Step 5: README section "Chrome frame time".**
+- [ ] **Step 6: Commit** `feat: Chrome frame-time probe over DevTools protocol`
+
+---
+
+### Task 5: Cheap review minors (M4, M9, M10, M11, M12, M14, M15)
+
+**Files:**
+- Modify: `src/detector.h` (M4), `src/scx_percept.bpf.c` (M9), `Makefile` (M10), `src/scx_percept.c` (M11), `src/signals.c` (M12), `eval/baselines.sh` (M14), `eval/README.md` (M15)
+- Create: `src/cfgcheck.h`, `tests/test_cfgcheck.c`
+
+**Interfaces:**
+- `cfgcheck.h`: `static inline int parse_u64(const char *s, __u64 *out)` (0 on full-string decimal parse, -1 otherwise); `static inline const char *cfg_validate(const struct percept_cfg *c)` returns NULL when valid, else a static message: `"t-lo-us must be below t-hi-us"`, `"budget-pct must be <= 100"`, `"n-hi, n-lo, window-us, weight-boost, guard-slices, guard-clear-slices and slices must be non-zero"`.
+- Loader: each numeric option goes through `parse_u64`; failure prints `invalid value for --<opt>: <arg>` and exits 1; `cfg_validate` replaces the inline check.
+- M4: `detector_record` uses `__sync_fetch_and_add(&d->hist[b], 1)` (works in both cc and BPF).
+- M9: `select_cpu` idle path and ENQ_LAST path bump `nr_enq_percept`/`nr_enq_bg` via a shared `count_enqueue(cls)` helper.
+- M10: Makefile python loop `if ! python3 $$t >$$log 2>&1; then status=1; fi; tail -1 $$log`.
+- M12: `FOCUS_CMD`/`AUDIO_CMD` use `/usr/bin/timeout`, `/usr/bin/gdbus`, `/usr/bin/pw-dump`.
+- M14: `PIDFILE="${SCX_EVAL_PIDFILE:-/run/scx-eval-sched.pid}"` when root else `$XDG_RUNTIME_DIR`; `kill -KILL` only if still alive after the wait.
+- M15: README note that `p95_us` in the stats line is a bucket lower bound (quantised to 0/100/250/500/1000/2000/4000/8000 us).
+
+- [ ] **Step 1: `tests/test_cfgcheck.c`**: `test_parse_u64` ("1000" ok, "abc" fail, "12x" fail, "" fail); `test_cfg_validate` (defaults → NULL; `t_lo_ns = t_hi_ns` → t-lo message; `budget_pct = 101` → budget message; `guard_clear_slices = 0` → non-zero message).
+- [ ] **Step 2: `make test`** → FAIL.
+- [ ] **Step 3: Implement all seven changes.**
+- [ ] **Step 4: `make && make test`** → OK; `./build/scx_percept --t-hi-us abc --dry-run` prints `invalid value for --t-hi-us: abc`, exit 1; `--t-lo-us 2000 --t-hi-us 2000 --dry-run` prints the t-lo message.
+- [ ] **Step 5: Commit** `fix: validate tuning args, atomic histogram, counters on idle path, review minors M10/M12/M14/M15`
+
+---
+
+### Task 6: scx_bpfland baseline binary
+
+**Files:** none in repo except `eval/README.md` if the build recipe changes.
+
+- [ ] **Step 1: Install Rust (no sudo)**: `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal` then `source ~/.cargo/env`; `rustc --version` >= 1.91.
+- [ ] **Step 2: `cd third_party/scx && cargo build --release -p scx_bpfland`** (background, 10-20 min). Expected: `third_party/scx/target/release/scx_bpfland` exists and `--help` runs.
+- [ ] **Step 3: If the build needs system packages that are missing, record the exact `apt install` line in README under a GATE note and stop this task.**
+- [ ] **Step 4: Commit** README changes if any: `docs: scx_bpfland build notes`
+
+---
+
+### Task 7: Final report skeleton
+
+**Files:**
+- Create: `report/report.tex` (copy of `progress/usenix2019_v3.sty` beside it), `report/Makefile` (`latexmk -pdf report.tex`)
+
+- [ ] **Step 1: Write `report/report.tex`** from the proposal template: abstract, Introduction, Design (recap from progress report, plus guard hardening and transition log), Implementation (file map, BPF/userspace split, verifier notes), Evaluation (subsections: setup; latency vs baselines `\input{tables/latency.tex}`; sweeps `t_hi`, `n_lo`/`t_lo`, budget; fairness; frame time; audio; ablation; state timeline figure), Limitations (Chrome tab mapping, p95 quantisation, flapping if unresolved), Related Work (bpfland, LAVD, layered), Conclusion. Every number still to be measured appears as `\todo{...}` (define `\newcommand{\todo}[1]{\textcolor{red}{[#1]}}`).
+- [ ] **Step 2: `cd report && latexmk -pdf report.tex`** compiles without errors.
+- [ ] **Step 3: Commit** `docs: final report skeleton`
+
+---
+
+### Task 8 (GATE, user): runs that need root
+
+- [ ] `sudo scripts/load_once.sh 30` and read `trace_pipe` `scx_percept guard` lines (identify idle-desktop flagged tasks; also proves the Task 1/2 BPF changes load).
+- [ ] `sudo env RUNS=5 eval/sweep.sh n-lo 20 50 100`; `sudo env RUNS=5 eval/sweep.sh t-lo-us 250 500 1000`; `sudo env RUNS=5 eval/sweep.sh budget-pct 10 25 50`.
+- [ ] Baselines: `sudo eval/run.sh nice19 eval/workloads/stress.sh 5`, `sudo eval/run.sh bpfland eval/workloads/stress.sh 5`.
+- [ ] Realistic workloads x5 per scheduler: `build_loop.sh`, `agent_loop.sh`, `fair.sh`, with music playing from an unfocused player.
+- [ ] `sudo env SCX_PERCEPT_ARGS=--no-infra-list eval/run.sh percept eval/workloads/stress.sh 5` with `TAG=ablation`.
+- [ ] `sudo eval/run_chrome.sh eevdf 3; sudo eval/run_chrome.sh percept 3`.
+- [ ] Guard check: focused terminal `make -j12` vs unfocused, `guard_flagged` in the stats line.
+
+---
+
+## Self-review notes
+
+- Report "Remaining Work" items 1-6 map to Tasks 1-5 plus 8; item 7 (Chrome tab mapping) intentionally dropped as a limitation; item 8 (report) is Task 7 skeleton now, numbers after Task 8.
+- `guard_state` is the only cross-task interface change; Task 5's `cfg_validate` lists `guard_clear_slices` from Task 1.
+- CSV header edited once (Task 2 step 2 uses the Task 3 schema); run.sh writes the new header from Task 3 on.
