@@ -3,6 +3,7 @@
 \usepackage{booktabs}
 \usepackage{graphicx}
 \usepackage{filecontents}
+\raggedbottom
 
 \begin{filecontents}{\jobname.bib}
 @Misc{schedext,
@@ -74,12 +75,9 @@ the strict queue. With the guard, each compiler is demoted after eight
 1\,ms slices, so the window in which it is boosted is about 8\,ms per
 process; Section~\ref{sec:gaps} lists what this does not cover yet.
 
-Two details were settled during implementation: the \textsc{Pressure}
-entry test is $p95 \geq T_{hi}$ rather than $>$, since the p95 is a
-histogram bucket lower bound and the default $T_{hi}$ (2\,ms) sits on a
-bucket edge; and the audio signal climbs from the stream-owning PID to
-the application root before expanding descendants, since Chrome's audio
-service is a sibling of its renderers rather than an ancestor.
+One detail changed during implementation: the \textsc{Pressure} entry
+test is $p95 \geq T_{hi}$ rather than $>$, since the p95 is a histogram
+bucket lower bound and the default $T_{hi}$ (2\,ms) sits on a bucket edge.
 
 %-------------------------------------------------------------------------------
 \section{Implementation Progress}
@@ -87,8 +85,7 @@ service is a sibling of its renderers rather than an ancestor.
 
 The code is built against the \texttt{scx} common headers pinned to a
 fixed commit, with \texttt{clang} and \texttt{libbpf} on Ubuntu~24.04 and
-kernel \texttt{7.0.0-43-generic}: about 570 lines of BPF, 750 lines of
-userspace daemon, and 450 lines of shared headers. Every pure-logic
+kernel \texttt{7.0.0-43-generic}. Every pure-logic
 component (class map and INFRA matching, process-tree expansion, signal
 parsing, detector, token bucket, CPU-bound guard) is a header that
 compiles in both BPF and plain C, so each has a native unit test;
@@ -109,7 +106,7 @@ times, 3708 of them for perceptible tasks, with zero class-map errors.
 
 \begin{figure*}[t]
   \centering
-  \includegraphics[width=0.70\textwidth]{callback.png}
+  \includegraphics[width=0.90\textwidth]{callback.png}
   \caption{scx\_percept loaded and running. Left: daemon output, one
     stats line per second (state, enqueue counts by class, transitions,
     guard flags, budget deferrals). Right: the kernel reports
@@ -129,11 +126,11 @@ process-tree expansion, a \texttt{--mark-pid} override and a
 CPU-bound guard; and a first measurement setup (\texttt{bpftrace}
 wake-to-run probe, \texttt{stress-ng} background, one CSV row per run).
 Each component was written test-first and committed separately. Before
-loading anything I had a fresh reviewer read the whole branch; its four
-critical findings (an affinity bug that would have aborted the scheduler
-on entering \textsc{Pressure}, two ways background tasks could bypass the
-budget, and a wrong PID filter in the latency probe) were fixed before
-the first load.
+the first load an automated code-review pass over the whole branch found
+four critical bugs (an affinity check that would have aborted the
+scheduler on entering \textsc{Pressure}, two ways background tasks could
+bypass the budget, and a wrong PID filter in the latency probe), all
+fixed before loading.
 
 %-------------------------------------------------------------------------------
 \section{Preliminary Results}
@@ -170,8 +167,7 @@ lies, with p95 dropping from about 4\,ms to 31\,$\mu$s and p99 from 7\,ms
 to 0.3\,ms. Background throughput falls to 41\% of EEVDF's, the
 intended trade under saturation; it is above what the 25\% budget alone
 would give because the scheduler keeps dropping back to \textsc{Normal},
-which the transition counts below make visible. One run proves only that
-the mechanism works end to end.
+which the transition counts below make visible.
 
 \begin{table}[h]
   \centering
@@ -286,9 +282,8 @@ Before the December~11 demo and final report, roughly in order:
     against an unfocused one.
   \item Sweep $N_{lo}$ and $T_{lo}$ against the transition count, then
     the budget percentage against background throughput; fix the defaults.
-  \item Run the remaining baselines: EEVDF with background at
-    \texttt{nice 19}, and \texttt{scx\_bpfland}~\cite{bpfland} built from
-    the pinned \texttt{scx} tree.
+  \item Remaining baselines: EEVDF with background at \texttt{nice 19},
+    and \texttt{scx\_bpfland}~\cite{bpfland} from the pinned \texttt{scx} tree.
   \item Run the scripted realistic workloads (build-and-test loop,
     \texttt{claude -p} agent session), five runs per configuration, with
     a focused terminal and music from an unfocused player; report
