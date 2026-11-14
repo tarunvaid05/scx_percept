@@ -1,0 +1,301 @@
+\documentclass[letterpaper,twocolumn,10pt]{article}
+\usepackage{usenix2019_v3}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{filecontents}
+
+\begin{filecontents}{\jobname.bib}
+@Misc{schedext,
+  title = {Extensible Scheduler Class ({sched\_ext})},
+  author = {{Linux kernel documentation}},
+  year = {2024},
+  note = {\url{https://docs.kernel.org/scheduler/sched-ext.html}}
+}
+@Misc{scx,
+  title = {sched\_ext schedulers and tools},
+  author = {{sched-ext project}},
+  year = {2026},
+  note = {\url{https://github.com/sched-ext/scx}}
+}
+@Misc{bpfland,
+  title = {{scx\_bpfland}: a vruntime-based {sched\_ext} scheduler for interactive workloads},
+  author = {Andrea Righi},
+  year = {2024},
+  note = {\url{https://github.com/sched-ext/scx}}
+}
+@Misc{eevdf,
+  title = {An {EEVDF} {CPU} scheduler for {Linux}},
+  author = {Jonathan Corbet},
+  year = {2023},
+  note = {LWN, \url{https://lwn.net/Articles/925371/}}
+}
+\end{filecontents}
+
+\begin{document}
+\date{}
+
+\title{\Large \bf Progress Report: Perceptibility-Aware Scheduling with
+  sched\_ext (scx\_percept)}
+
+\author{
+{\rm Tarun Vaidhyanathan}\\
+CSE 506, Fall 2026
+}
+
+\maketitle
+
+%-------------------------------------------------------------------------------
+\section{Design Recap}
+%-------------------------------------------------------------------------------
+
+This report continues the proposal for \textbf{scx\_percept}, a
+\texttt{sched\_ext}~\cite{schedext} scheduler that classifies tasks as
+\textsc{Perceptible} or \textsc{Background} from explicit perception
+signals (focused window, active PipeWire audio streams, a static list of
+session infrastructure, kernel threads) and intervenes only when the
+foreground is measurably starving. The design has not changed in
+substance since the proposal: a userspace daemon writes TGID
+classifications into a BPF hash map, children inherit their parent's
+class in \texttt{ops.init\_task}, and the BPF side runs a two-state
+policy. In \textsc{Normal} all tasks share one vruntime-ordered queue and
+\textsc{Perceptible} tasks get a $4\times$ weight boost and a 1\,ms slice.
+A detector histograms the runqueue wait of \textsc{Perceptible} tasks in
+10\,ms windows; when the per-window p95 exceeds $T_{hi}$ for $N_{hi}$
+windows the scheduler enters \textsc{Pressure}, where \textsc{Perceptible}
+tasks have their own queue that is drained first, their wakeups preempt
+\textsc{Background} tasks, and \textsc{Background} dispatch is limited by
+a token bucket (25\% of capacity) with a progress floor of one dispatch
+per 50\,ms per task. A \textsc{Perceptible} task that exhausts eight
+consecutive slices is flagged CPU-bound and loses the boost without losing
+class membership.
+
+Two details were settled during implementation. First, the \textsc{Pressure}
+entry test is $p95 \geq T_{hi}$ rather than $>$, since the p95 is a
+histogram bucket lower bound and the default $T_{hi}$ (2\,ms) coincides
+with a bucket edge. Second, the audio signal climbs from the PID that
+owns a PipeWire stream up to the application root below the session
+launcher before expanding descendants, since Chrome's audio service is a
+sibling of its renderers rather than an ancestor, and the original
+descendant-only expansion missed them.
+
+%-------------------------------------------------------------------------------
+\section{Implementation Progress}
+%-------------------------------------------------------------------------------
+
+The code lives on a feature branch in a private repository and is built
+against the \texttt{scx} common headers pinned to a fixed commit, with
+\texttt{clang} and \texttt{libbpf} on Ubuntu~24.04 and kernel
+\texttt{7.0.0-43-generic}. The BPF program is about 570 lines and the
+userspace daemon about 750 lines across the loader, process-tree
+expansion, signal polling, and the class map, with another 450 lines of
+headers shared between the two. Every pure-logic component
+(class map and INFRA matching, process-tree expansion, signal parsing,
+detector, token bucket, CPU-bound guard) is a header that compiles in both
+BPF and plain C, so each has a native unit test; \texttt{make test} runs
+eight suites and all pass.
+
+\paragraph{What runs on the kernel.} The scheduler loads, runs, and
+unloads cleanly on my desktop. The BPF verifier accepts every program,
+including the paths I was least sure of: the affinity check before moving
+a task to another CPU's local queue, \texttt{ops.exit\_task} cleanup of
+inherited map entries, and the \texttt{SCX\_OPS\_ENQ\_LAST} handling that
+keeps a background task from refilling its own slice under
+\textsc{Pressure} without paying for it. Figure~\ref{fig:callback} is the
+required screenshot: the left terminal runs the daemon with
+\texttt{--verbose --trace} and prints a per-second stats line; the right
+terminal shows \texttt{/sys/kernel/sched\_ext/root/ops} reporting
+\texttt{percept} and eight \texttt{bpf\_trace\_printk} lines emitted from
+\texttt{ops.enqueue}, each carrying the enqueued PID and its class
+(\texttt{cls=1} perceptible, \texttt{cls=0} background). Over a 30\,s idle
+run the callback fired 4845 times, 3708 of them for perceptible tasks,
+with zero class-map errors.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.95\textwidth]{callback.png}
+  \caption{scx\_percept loaded and running. Left: daemon output (libbpf
+    load log, then one stats line per second showing state, enqueue
+    counts by class, transitions, guard flags, and budget deferrals).
+    Right: the kernel reports \texttt{ops = percept}, and
+    \texttt{trace\_pipe} shows \texttt{ops.enqueue} debug messages with
+    the PID and class of each enqueued task. The stats also catch one
+    \textsc{Normal} $\rightarrow$ \textsc{Pressure} $\rightarrow$
+    \textsc{Normal} cycle caused by the screenshot tool's own burst of
+    background work.}
+  \label{fig:callback}
+\end{figure*}
+
+\paragraph{Done since the proposal.} Toolchain and build skeleton; class
+map with fork inheritance and the INFRA allow-list (matched on the
+thread-group leader's comm so that worker threads of \texttt{pipewire}
+and \texttt{gnome-shell} are covered); the userspace signal loop
+(\texttt{pw-dump} parsing with jansson, process-tree expansion, a
+\texttt{--mark-pid} override for testing, and a \texttt{--dry-run} mode
+that prints the perceptible set without loading BPF); the \textsc{Normal}
+state; the detector with asymmetric hysteresis; the \textsc{Pressure}
+state with strict queue, preemption kicks, token bucket, and floor; the
+CPU-bound guard; and a first version of the measurement harness
+(\texttt{bpftrace} wake-to-run probe on a small foreground process,
+\texttt{stress-ng} background workload, and a run script that writes one
+CSV row per run). Each component was written test-first and committed
+separately. Before loading anything I also had a fresh reviewer read the
+whole branch; its four critical findings (an affinity bug that would have
+aborted the scheduler on entering \textsc{Pressure}, two ways background
+tasks could bypass the budget, and a wrong PID filter in the latency
+probe) were fixed before the first load.
+
+%-------------------------------------------------------------------------------
+\section{Preliminary Results}
+%-------------------------------------------------------------------------------
+
+All numbers below come from the controlled workload only: 24
+\texttt{stress-ng} CPU workers on 12 hardware threads for 30\,s, with a
+foreground probe that sleeps 1\,ms, wakes, does about 100\,$\mu$s of work,
+and records its wake-to-run latency. The probe is marked \textsc{Perceptible} via \texttt{--mark-pid}
+and the focus signal is disabled for evaluation (\texttt{--no-focus}) so
+that the terminal running the workload does not become perceptible
+itself. Background cost is \texttt{stress-ng} bogo-ops over the run.
+
+\begin{table}[h]
+  \centering
+  \small
+  \begin{tabular}{lrrrr}
+    \toprule
+    Scheduler & p50 & p95 & p99 & bogo-ops \\
+    \midrule
+    EEVDF       & 2.4 & 4078.1 & 7026.3 & 12930 \\
+    scx\_percept & 2.5 &   31.2 &  336.0 &  5264 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Foreground wake-to-run latency ($\mu$s) and background
+    throughput, one 30\,s run each, default parameters.}
+  \label{tab:baseline}
+\end{table}
+
+Table~\ref{tab:baseline} compares the default configuration against
+EEVDF~\cite{eevdf}. The p50 is the same under both, since an idle-CPU
+wakeup is fast regardless of policy; the tail is where the difference
+lies, with p95 dropping from about 4\,ms to 31\,$\mu$s and p99 from 7\,ms
+to 0.3\,ms. Background throughput falls to 41\% of EEVDF's, which is the
+intended trade under saturation. It is above what the 25\% budget alone
+would give because the scheduler keeps dropping back to \textsc{Normal},
+which the transition counts below make visible. I
+would not read much into a single run yet; the point of this table is
+that the mechanism works end to end.
+
+\begin{table}[h]
+  \centering
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{rrrrr}
+    \toprule
+    $T_{hi}$ ($\mu$s) & p95 & p99 & bogo-ops & trans. \\
+    \midrule
+     500 & 31.3 $\pm$ 0.2 &  837 $\pm$ 554 & 5243 $\pm$ 67  & 88 \\
+    1000 & 31.6 $\pm$ 0.2 &  726 $\pm$ 121 & 5389 $\pm$ 155 & 75 \\
+    2000 & 31.9 $\pm$ 0.5 &  835 $\pm$ 396 & 5614 $\pm$ 172 & 67 \\
+    4000 & 32.9 $\pm$ 0.6 & 2041 $\pm$ 530 & 5622 $\pm$ 93  & 77 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Sweep over $T_{hi}$, five runs per value (mean $\pm$ sd).
+    Latencies in $\mu$s; transitions are state changes per 30\,s run.}
+  \label{tab:sweep}
+\end{table}
+
+Table~\ref{tab:sweep} is the first parameter sweep. Two things stand out.
+The p95 is flat across an $8\times$ range of $T_{hi}$: once
+\textsc{Pressure} engages, the strict queue bounds the probe's wait and
+the trigger threshold no longer matters, so p95 alone cannot be used to
+pick $T_{hi}$. The p99 does discriminate, and 4\,ms doubles the tail
+because the detector waits longer to re-enter \textsc{Pressure} after
+each exit. Background throughput moves only 7\% across the sweep, so the
+budget percentage, not $T_{hi}$, sets the background share. The
+transitions column is the problem: at every value the scheduler enters
+and leaves \textsc{Pressure} two to three times per second under a
+workload that is saturating the whole time. The asymmetric hysteresis I
+proposed ($N_{lo}=20$ windows, 200\,ms) is not slow enough on exit, and
+$T_{hi}$ does not fix it. Based on this sweep I am inclined to lower the
+default $T_{hi}$ to 1\,ms (same p95, tightest p99, 4\% less background
+throughput), but I will decide after sweeping $N_{lo}$ and $T_{lo}$
+because the two interact.
+
+%-------------------------------------------------------------------------------
+\section{Challenges and Blockers}
+%-------------------------------------------------------------------------------
+
+\paragraph{Focus signal.} The GNOME Shell extension that exports the
+focused window's PID over D-Bus is installed, but the D-Bus object it
+should export is not present in my session, so every result so far
+uses \texttt{--mark-pid} or the audio and INFRA signals only. This is the
+largest gap between the proposal and what has been validated, since focus
+is the primary signal in the design. The extension is a 50-line spike
+that I wrote before the proposal and have not debugged since; the daemon
+side already handles its absence (it reports \texttt{focus=-1} and
+continues).
+
+\paragraph{Detector flapping.} Described above. Beyond the parameter
+sweep, I may need an exit condition based on time since the last
+\textsc{Pressure} trigger rather than only on a count of calm windows.
+
+\paragraph{Stats reporting.} The per-second stats line prints the current
+window's p95, which is usually 0 by the time the daemon reads it, even
+while in \textsc{Pressure} (visible in Figure~\ref{fig:callback}). The
+value that triggered entry is what a reader wants; this is a small fix.
+
+\paragraph{Unexplained guard flags.} On an idle desktop with nothing
+marked, two always-perceptible tasks (a kernel thread or an INFRA
+process) are flagged CPU-bound. This is consistent with the guard's
+semantics, but I need to identify them to confirm the flag is not firing
+on preempted tasks whose slice the kernel zeroed, which the guard
+currently cannot distinguish from exhaustion.
+
+\paragraph{Component gates.} The \textsc{Pressure} budget and floor and
+the guard have been exercised through the stress runs above, but I have not yet
+done the per-component checks from my plan: watching \texttt{top} to
+confirm background workers sit at about 25\% aggregate while the marked
+process holds a core, and confirming a marked \texttt{yes} loop is flagged
+within 10\,ms while a sleeping loop is not.
+
+%-------------------------------------------------------------------------------
+\section{Remaining Work}
+%-------------------------------------------------------------------------------
+
+Everything that must be complete before the December~11 demo and final
+report, roughly in order:
+
+\begin{enumerate}
+  \item Fix the focus extension and verify the focused-terminal tree
+    becomes \textsc{Perceptible} in \texttt{--dry-run}.
+  \item Sweep $N_{lo}$ and $T_{lo}$ against the transition count, then
+    the budget percentage against background throughput; fix the defaults.
+  \item Run the remaining baselines: EEVDF with background at
+    \texttt{nice 19}, and \texttt{scx\_bpfland}~\cite{bpfland} built from
+    the pinned \texttt{scx} tree.
+  \item Run the realistic workloads that are already scripted: a
+    build-and-test loop and a scripted \texttt{claude -p} agent session,
+    each five times per configuration, with the foreground a focused
+    terminal and music playing from an unfocused player. Report PipeWire
+    xruns, which the run script already collects but has only seen at
+    zero under \texttt{stress-ng}.
+  \item Add the metrics from the proposal that are still missing: Chrome
+    frame time from DevTools tracing and Jain's index over
+    background trees; run the INFRA-list ablation.
+  \item Log state transitions with timestamps per run (the run script
+    currently discards the daemon log) and plot a state timeline for the
+    report.
+  \item Chrome tab-to-renderer mapping, only if the above is done by
+    November~30; otherwise report it as a limitation as planned.
+  \item Demo video, final sweeps, and the report.
+\end{enumerate}
+
+Against the proposal's milestones I am ahead on code and behind on
+signals: the budget, floor, and guard that were planned for November~30
+are implemented and loaded, while the focus extension that was due
+November~7 still does not work. The measurement side has one workload and
+one baseline; the next two weeks are for the rest of the evaluation plan
+rather than new policy.
+
+\bibliographystyle{plain}
+\bibliography{\jobname}
+
+\end{document}
