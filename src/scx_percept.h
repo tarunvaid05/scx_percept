@@ -41,6 +41,7 @@ struct percept_cfg {
 	__u64 floor_ns;
 	__u64 stale_ns;
 	__u32 guard_slices;
+	__u32 guard_clear_slices;
 };
 
 struct percept_stats {
@@ -66,6 +67,7 @@ struct percept_stats {
 #define DEF_FLOOR_NS			50000000ULL	/* 50 ms */
 #define DEF_STALE_NS			5000000000ULL	/* 5 s */
 #define DEF_GUARD_SLICES		8U
+#define DEF_GUARD_CLEAR_SLICES		4U
 
 #define PERCEPT_CFG_DEFAULTS {						\
 	.slice_percept_ns = DEF_SLICE_PERCEPT_NS,			\
@@ -81,6 +83,7 @@ struct percept_stats {
 	.floor_ns = DEF_FLOOR_NS,					\
 	.stale_ns = DEF_STALE_NS,					\
 	.guard_slices = DEF_GUARD_SLICES,				\
+	.guard_clear_slices = DEF_GUARD_CLEAR_SLICES,			\
 }
 
 /*

@@ -46,13 +46,14 @@ static const char help_fmt[] =
 "      --budget-pct PCT   background CPU share under PRESSURE (25)\n"
 "      --floor-ms MS      background progress floor (50)\n"
 "      --guard-slices N   exhausted slices before CPU-bound flag (8)\n"
+"      --guard-clear-slices N  short slices before the CPU-bound flag clears (4)\n"
 "      --weight-boost X   perceptible weight multiplier (4)\n"
 "      --slice-percept-us US / --slice-bg-us US / --slice-bg-pressure-us US\n"
 "      --no-infra-list    ablation: ignore the static INFRA comm list\n";
 
 enum {
 	OPT_T_HI = 256, OPT_T_LO, OPT_N_HI, OPT_N_LO, OPT_WINDOW, OPT_BUDGET,
-	OPT_FLOOR, OPT_GUARD, OPT_BOOST, OPT_SL_P, OPT_SL_BG, OPT_SL_BGP, OPT_NO_INFRA,
+	OPT_FLOOR, OPT_GUARD, OPT_GUARD_CLEAR, OPT_BOOST, OPT_SL_P, OPT_SL_BG, OPT_SL_BGP, OPT_NO_INFRA,
 	OPT_NO_FOCUS,
 };
 
@@ -226,6 +227,7 @@ int main(int argc, char **argv)
 		{ "budget-pct", required_argument, NULL, OPT_BUDGET },
 		{ "floor-ms", required_argument, NULL, OPT_FLOOR },
 		{ "guard-slices", required_argument, NULL, OPT_GUARD },
+		{ "guard-clear-slices", required_argument, NULL, OPT_GUARD_CLEAR },
 		{ "weight-boost", required_argument, NULL, OPT_BOOST },
 		{ "slice-percept-us", required_argument, NULL, OPT_SL_P },
 		{ "slice-bg-us", required_argument, NULL, OPT_SL_BG },
@@ -272,6 +274,7 @@ restart:
 		case OPT_BUDGET: c->budget_pct = strtoul(optarg, NULL, 10); break;
 		case OPT_FLOOR:	c->floor_ns = strtoull(optarg, NULL, 10) * 1000000; break;
 		case OPT_GUARD:	c->guard_slices = strtoul(optarg, NULL, 10); break;
+		case OPT_GUARD_CLEAR: c->guard_clear_slices = strtoul(optarg, NULL, 10); break;
 		case OPT_BOOST:	c->weight_boost = strtoul(optarg, NULL, 10); break;
 		case OPT_SL_P:	c->slice_percept_ns = strtoull(optarg, NULL, 10) * 1000; break;
 		case OPT_SL_BG:	c->slice_bg_ns = strtoull(optarg, NULL, 10) * 1000; break;
@@ -286,16 +289,18 @@ restart:
 	}
 
 	if (!c->n_hi || !c->n_lo || !c->window_ns || !c->weight_boost || c->budget_pct > 100 ||
+	    !c->guard_slices || !c->guard_clear_slices ||
 	    !c->slice_percept_ns || !c->slice_bg_ns || !c->slice_bg_pressure_ns) {
 		fprintf(stderr, "invalid tuning value (zero or budget > 100)\n");
 		scx_percept__destroy(skel);
 		return 1;
 	}
 	if (verbose)
-		fprintf(stderr, "cfg: t_hi=%lluus t_lo=%lluus n_hi=%u n_lo=%u window=%lluus budget=%u%% floor=%llums guard=%u boost=%u\n",
+		fprintf(stderr, "cfg: t_hi=%lluus t_lo=%lluus n_hi=%u n_lo=%u window=%lluus budget=%u%% floor=%llums guard=%u guard_clear=%u boost=%u\n",
 			(unsigned long long)c->t_hi_ns / 1000, (unsigned long long)c->t_lo_ns / 1000,
 			c->n_hi, c->n_lo, (unsigned long long)c->window_ns / 1000, c->budget_pct,
-			(unsigned long long)c->floor_ns / 1000000, c->guard_slices, c->weight_boost);
+			(unsigned long long)c->floor_ns / 1000000, c->guard_slices, c->guard_clear_slices,
+			c->weight_boost);
 	skel->rodata->daemon_tgid = getpid();
 	if (!dry_run)
 		SCX_OPS_LOAD(skel, percept_ops, scx_percept, uei);

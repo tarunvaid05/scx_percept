@@ -66,8 +66,7 @@ struct task_ctx {
 	u64	paid_ns;	/* budget tokens taken for the current dispatch (PRESSURE, background) */
 	u64	enq_ns;		/* last enqueue timestamp */
 	u64	last_run_ns;	/* last time the task went on-CPU (floor) */
-	u32	full_slices;	/* consecutive exhausted slices (guard, Task 8) */
-	u8	cpu_bound;	/* guard flag (Task 8) */
+	struct guard_state guard;	/* CPU-bound guard (Task 8) */
 	u8	infra;		/* permanent: comm on the INFRA list */
 };
 
@@ -203,7 +202,7 @@ static u64 class_slice(u32 cls)
 /* Perceptible, not CPU-bound: gets the strict queue and preemption in PRESSURE. */
 static bool strict_eligible(const struct task_ctx *tctx, u32 cls)
 {
-	return cls == CLASS_PERCEPTIBLE && tctx && !tctx->cpu_bound;
+	return cls == CLASS_PERCEPTIBLE && tctx && !tctx->guard.cpu_bound;
 }
 
 /* Kick one CPU currently running background work so @p can take it. */
@@ -388,7 +387,7 @@ void BPF_STRUCT_OPS(percept_running, struct task_struct *p)
 	}
 
 	/* Runqueue wait of perceptible, non-CPU-bound tasks feeds the detector. */
-	if (tctx && tctx->cls == CLASS_PERCEPTIBLE && !tctx->cpu_bound && tctx->enq_ns) {
+	if (tctx && tctx->cls == CLASS_PERCEPTIBLE && !tctx->guard.cpu_bound && tctx->enq_ns) {
 		if (time_before(tctx->enq_ns, now))
 			detector_record(&det, now - tctx->enq_ns);
 		tctx->enq_ns = 0;
@@ -411,19 +410,19 @@ void BPF_STRUCT_OPS(percept_stopping, struct task_struct *p, bool runnable)
 		ran = now - tctx->last_run_ns;
 
 	if (tctx && tctx->cls == CLASS_PERCEPTIBLE) {
-		u8 was = tctx->cpu_bound;
+		u8 was = tctx->guard.cpu_bound;
 
 		/* CPU-bound guard: consecutive exhausted slices flag the task. */
-		if (guard_update(&tctx->full_slices, &tctx->cpu_bound,
+		if (guard_update(&tctx->guard,
 				 guard_slice_exhausted(ran, tctx->slice_ns),
-				 cfg.guard_slices) && !was) {
+				 cfg.guard_slices, cfg.guard_clear_slices) && !was) {
 			__sync_fetch_and_add(&stats.nr_guard_flagged, 1);
 			/* Rare (once per task): always trace, so the flagged tasks
 			 * can be identified without the per-enqueue --trace noise. */
 			bpf_printk("scx_percept guard pid=%d tgid=%d comm=%s",
 				   p->pid, p->tgid, p->comm);
 		}
-		if (!tctx->cpu_bound)
+		if (!tctx->guard.cpu_bound)
 			weight *= cfg.weight_boost;
 	}
 	if (!weight)
@@ -458,7 +457,8 @@ void BPF_STRUCT_OPS(percept_enable, struct task_struct *p)
 s32 BPF_STRUCT_OPS_SLEEPABLE(percept_init_task, struct task_struct *p,
 			     struct scx_init_task_args *args)
 {
-	struct task_ctx *tctx;
+	struct task_ctx *tctx, *ptctx;
+	struct task_struct *parent;
 	struct class_entry *pe;
 	u32 tgid = p->tgid, ptgid;
 
@@ -470,9 +470,22 @@ s32 BPF_STRUCT_OPS_SLEEPABLE(percept_init_task, struct task_struct *p,
 
 	if (!args->fork)
 		return 0;
+	ptgid = BPF_CORE_READ(p, real_parent, tgid);
+
+	/*
+	 * Guard inheritance: a child of a CPU-bound compiler is a compiler too.
+	 * Processes copy from the real parent, threads from their group leader.
+	 */
+	parent = bpf_task_from_pid(p->pid == tgid ? ptgid : tgid);
+	if (parent) {
+		ptctx = bpf_task_storage_get(&task_ctx_stor, parent, 0, 0);
+		if (ptctx)
+			guard_inherit(&tctx->guard, &ptctx->guard);
+		bpf_task_release(parent);
+	}
+
 	if (p->pid != tgid)		/* thread, same process: entry already covers it */
 		return 0;
-	ptgid = BPF_CORE_READ(p, real_parent, tgid);
 	pe = bpf_map_lookup_elem(&class_map, &ptgid);
 	if (pe && entry_class(pe, bpf_ktime_get_ns(), cfg.stale_ns) == CLASS_PERCEPTIBLE) {
 		struct class_entry ce = { .cls = CLASS_PERCEPTIBLE, .set_ns = pe->set_ns };

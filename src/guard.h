@@ -2,13 +2,22 @@
 /*
  * CPU-bound guard: a perceptible task that exhausts @threshold consecutive
  * slices is flagged cpu_bound (loses boost, strict queue and preemption; still
- * exempt from the background budget). Any slice that ends early (sleep, yield)
- * clears the streak and the flag. Header-only, shared with unit tests.
+ * exempt from the background budget). A flagged task clears only after
+ * @clear_threshold consecutive short slices (sleep, yield, preemption), so a
+ * single preemption kick does not hand the boost back to a compiler. The flag
+ * and the exhausted streak are copied to children at fork (make -> cc1).
+ * Header-only, shared with unit tests.
  */
 #ifndef __GUARD_H
 #define __GUARD_H
 
 #include "scx_percept.h"
+
+struct guard_state {
+	__u32 full_slices;	/* consecutive exhausted slices */
+	__u32 short_slices;	/* consecutive short slices while flagged */
+	__u8 cpu_bound;		/* the flag */
+};
 
 /*
  * A slice counts as exhausted when the task was on CPU for at least the slice
@@ -21,19 +30,35 @@ static inline int guard_slice_exhausted(__u64 ran_ns, __u64 slice_ns)
 }
 
 /* Returns the new cpu_bound flag. */
-static inline int guard_update(__u32 *full_slices, __u8 *cpu_bound,
-			       int slice_exhausted, __u32 threshold)
+static inline int guard_update(struct guard_state *g, int slice_exhausted,
+			       __u32 threshold, __u32 clear_threshold)
 {
-	if (!slice_exhausted) {
-		*full_slices = 0;
-		*cpu_bound = 0;
-		return 0;
+	if (slice_exhausted) {
+		g->short_slices = 0;
+		if (g->full_slices != 0xffffffffu)
+			g->full_slices++;
+		if (g->full_slices >= threshold)
+			g->cpu_bound = 1;
+		return g->cpu_bound;
 	}
-	if (*full_slices != 0xffffffffu)
-		(*full_slices)++;
-	if (*full_slices >= threshold)
-		*cpu_bound = 1;
-	return *cpu_bound;
+	g->full_slices = 0;
+	if (!g->cpu_bound)
+		return 0;
+	if (g->short_slices != 0xffffffffu)
+		g->short_slices++;
+	if (g->short_slices >= clear_threshold) {
+		g->cpu_bound = 0;
+		g->short_slices = 0;
+	}
+	return g->cpu_bound;
+}
+
+/* Fork: the child starts where the parent is, minus the clearing streak. */
+static inline void guard_inherit(struct guard_state *child, const struct guard_state *parent)
+{
+	child->full_slices = parent->full_slices;
+	child->short_slices = 0;
+	child->cpu_bound = parent->cpu_bound;
 }
 
 #endif /* __GUARD_H */
