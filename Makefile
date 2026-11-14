@@ -56,7 +56,8 @@ test: $(TEST_BINS)
 	done; \
 	for t in $(wildcard tests/test_*.py); do \
 		echo "== $$t"; \
-		if ! python3 $$t 2>&1 | tail -1; then status=1; fi; \
+		if ! python3 $$t > $(BUILD)/pytest.log 2>&1; then status=1; fi; \
+		tail -1 $(BUILD)/pytest.log; \
 	done; \
 	[ -n "$(TEST_BINS)" ] || echo "no tests yet"; \
 	exit $$status

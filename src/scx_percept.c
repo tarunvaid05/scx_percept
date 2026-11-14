@@ -17,6 +17,7 @@
 #include <bpf/bpf.h>
 #include <scx/common.h>
 #include "scx_percept.h"
+#include "cfgcheck.h"
 #include "classmap.h"
 #include "detector.h"
 #include "pidset.h"
@@ -261,7 +262,8 @@ int main(int argc, char **argv)
 	struct bpf_link *link;
 	struct percept_cfg *c;
 	__u64 ecode;
-	int opt, exit_kind;
+	int opt, exit_kind, longidx = 0;
+	const char *bad;
 
 	libbpf_set_print(libbpf_print_fn);
 	signal(SIGINT, sigint_handler);
@@ -272,13 +274,22 @@ restart:
 	skel = SCX_OPS_OPEN(percept_ops, scx_percept);
 	c = &skel->data->cfg;
 
-	while ((opt = getopt_long(argc, argv, "vm:nth", long_opts, NULL)) != -1) {
+	while ((opt = getopt_long(argc, argv, "vm:nth", long_opts, &longidx)) != -1) {
+		__u64 num = 0;
+
+		/* Every numeric option is parsed here; a bad value names its option. */
+		if ((opt == 'm' || opt >= OPT_T_HI) && optarg && parse_u64(optarg, &num)) {
+			fprintf(stderr, "invalid value for --%s: %s\n",
+				opt == 'm' ? "mark-pid" : long_opts[longidx].name, optarg);
+			scx_percept__destroy(skel);
+			return 1;
+		}
 		switch (opt) {
 		case 'v':
 			verbose = true;
 			break;
 		case 'm':
-			mark_pid = strtoul(optarg, NULL, 10);
+			mark_pid = num;
 			break;
 		case 'n':
 			dry_run = true;
@@ -286,19 +297,19 @@ restart:
 		case 't':
 			skel->rodata->trace_enqueue = true;
 			break;
-		case OPT_T_HI:	c->t_hi_ns = strtoull(optarg, NULL, 10) * 1000; break;
-		case OPT_T_LO:	c->t_lo_ns = strtoull(optarg, NULL, 10) * 1000; break;
-		case OPT_N_HI:	c->n_hi = strtoul(optarg, NULL, 10); break;
-		case OPT_N_LO:	c->n_lo = strtoul(optarg, NULL, 10); break;
-		case OPT_WINDOW: c->window_ns = strtoull(optarg, NULL, 10) * 1000; break;
-		case OPT_BUDGET: c->budget_pct = strtoul(optarg, NULL, 10); break;
-		case OPT_FLOOR:	c->floor_ns = strtoull(optarg, NULL, 10) * 1000000; break;
-		case OPT_GUARD:	c->guard_slices = strtoul(optarg, NULL, 10); break;
-		case OPT_GUARD_CLEAR: c->guard_clear_slices = strtoul(optarg, NULL, 10); break;
-		case OPT_BOOST:	c->weight_boost = strtoul(optarg, NULL, 10); break;
-		case OPT_SL_P:	c->slice_percept_ns = strtoull(optarg, NULL, 10) * 1000; break;
-		case OPT_SL_BG:	c->slice_bg_ns = strtoull(optarg, NULL, 10) * 1000; break;
-		case OPT_SL_BGP: c->slice_bg_pressure_ns = strtoull(optarg, NULL, 10) * 1000; break;
+		case OPT_T_HI:	c->t_hi_ns = num * 1000; break;
+		case OPT_T_LO:	c->t_lo_ns = num * 1000; break;
+		case OPT_N_HI:	c->n_hi = num; break;
+		case OPT_N_LO:	c->n_lo = num; break;
+		case OPT_WINDOW: c->window_ns = num * 1000; break;
+		case OPT_BUDGET: c->budget_pct = num; break;
+		case OPT_FLOOR:	c->floor_ns = num * 1000000; break;
+		case OPT_GUARD:	c->guard_slices = num; break;
+		case OPT_GUARD_CLEAR: c->guard_clear_slices = num; break;
+		case OPT_BOOST:	c->weight_boost = num; break;
+		case OPT_SL_P:	c->slice_percept_ns = num * 1000; break;
+		case OPT_SL_BG:	c->slice_bg_ns = num * 1000; break;
+		case OPT_SL_BGP: c->slice_bg_pressure_ns = num * 1000; break;
 		case OPT_NO_INFRA: skel->rodata->no_infra_list = true; break;
 		case OPT_NO_FOCUS: no_focus = true; break;
 		default:
@@ -308,10 +319,9 @@ restart:
 		}
 	}
 
-	if (!c->n_hi || !c->n_lo || !c->window_ns || !c->weight_boost || c->budget_pct > 100 ||
-	    !c->guard_slices || !c->guard_clear_slices ||
-	    !c->slice_percept_ns || !c->slice_bg_ns || !c->slice_bg_pressure_ns) {
-		fprintf(stderr, "invalid tuning value (zero or budget > 100)\n");
+	bad = cfg_validate(c);
+	if (bad) {
+		fprintf(stderr, "invalid tuning: %s\n", bad);
 		scx_percept__destroy(skel);
 		return 1;
 	}

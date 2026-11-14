@@ -6,9 +6,9 @@
 #include <jansson.h>
 #include "signals.h"
 
-#define FOCUS_CMD "timeout 2 gdbus call --session --dest org.gnome.Shell " \
+#define FOCUS_CMD "/usr/bin/timeout 2 /usr/bin/gdbus call --session --dest org.gnome.Shell " \
 		  "--object-path /org/cse506/Focus --method org.cse506.Focus.GetFocused 2>/dev/null"
-#define AUDIO_CMD "timeout 2 pw-dump 2>/dev/null"
+#define AUDIO_CMD "/usr/bin/timeout 2 /usr/bin/pw-dump 2>/dev/null"
 
 int focus_parse(const char *gdbus_out, pid_t *pid)
 {

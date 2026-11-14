@@ -242,6 +242,14 @@ static u64 classify(struct task_struct *p, u32 *cls_out)
 	return slice;
 }
 
+static void count_enqueue(u32 cls)
+{
+	if (cls == CLASS_PERCEPTIBLE)
+		__sync_fetch_and_add(&stats.nr_enq_percept, 1);
+	else
+		__sync_fetch_and_add(&stats.nr_enq_bg, 1);
+}
+
 /*
  * Background work under PRESSURE must pass through the budget in dispatch;
  * everything else may be handed straight to a CPU.
@@ -262,8 +270,10 @@ s32 BPF_STRUCT_OPS(percept_select_cpu, struct task_struct *p, s32 prev_cpu, u64 
 		u64 slice = classify(p, &cls);
 
 		/* Background in PRESSURE is not direct-dispatched: ops.enqueue queues it for the budget. */
-		if (may_bypass_budget(cls))
+		if (may_bypass_budget(cls)) {
+			count_enqueue(cls);
 			scx_bpf_dsq_insert(p, SCX_DSQ_LOCAL, slice, 0);
+		}
 	} else if (in_pressure()) {
 		struct task_ctx *tctx = lookup_task_ctx(p);
 
@@ -282,10 +292,7 @@ void BPF_STRUCT_OPS(percept_enqueue, struct task_struct *p, u64 enq_flags)
 
 	if (trace_enqueue)
 		bpf_printk("scx_percept enqueue pid=%d cls=%u", p->pid, cls);
-	if (cls == CLASS_PERCEPTIBLE)
-		__sync_fetch_and_add(&stats.nr_enq_percept, 1);
-	else
-		__sync_fetch_and_add(&stats.nr_enq_bg, 1);
+	count_enqueue(cls);
 
 	/* Limit the credit an idle task can bank to one slice (anti-starvation). */
 	if (time_before(vtime, vtime_now - slice))

@@ -36,7 +36,8 @@ static inline void detector_record(struct detector_state *d, __u64 wait_ns)
 	for (i = 1; i < DETECTOR_NR_BUCKETS; i++)
 		if (wait_ns >= detector_bounds_ns[i])
 			b = i;
-	d->hist[b]++;
+	/* Concurrent recorders on different CPUs: atomic add (M4). */
+	__sync_fetch_and_add(&d->hist[b], 1);
 }
 
 /* Lower bound (ns) of the bucket where the cumulative count crosses 95 %; 0 if empty. */

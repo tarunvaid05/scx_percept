@@ -23,6 +23,10 @@ sched,workload,run,p50,p95,p99,fg_n,bg_throughput,transitions,xruns,jain,tag
 - `bg_throughput`: stress-ng bogo-ops/s, or loop iterations for
   `build_loop.sh` / `agent_loop.sh`.
 - `transitions`: NORMAL/PRESSURE transitions reported by scx_percept (0 for others).
+- The scheduler's own `p95_us` (stats line) is a histogram bucket lower bound,
+  quantised to 0/100/250/500/1000/2000/4000/8000 us; the CSV `p95` comes from
+  bpftrace samples and is exact. A `--t-hi-us` between two bounds acts like the
+  lower one (3000 behaves as 2000).
 - `xruns`: PipeWire xrun delta from `pw-top` (0 when nothing is playing).
 - `jain`: Jain's fairness index over per-tree throughput (`fair.sh` only, else empty).
 - `SCX_PERCEPT_ARGS="--t-hi-us 1000"` passes tuning flags; `TAG=...` labels rows.

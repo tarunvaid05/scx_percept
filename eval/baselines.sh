@@ -5,7 +5,10 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ACTION="$1"; SCHED="$2"
-PIDFILE="/tmp/scx-eval-sched.pid"
+# Root: /run (not world-writable /tmp); otherwise the user's runtime dir.
+if [ -n "${SCX_EVAL_PIDFILE:-}" ]; then PIDFILE="$SCX_EVAL_PIDFILE"
+elif [ "$(id -u)" -eq 0 ]; then PIDFILE="/run/scx-eval-sched.pid"
+else PIDFILE="${XDG_RUNTIME_DIR:-/tmp}/scx-eval-sched.pid"; fi
 BPFLAND="${BPFLAND:-$ROOT/third_party/scx/target/release/scx_bpfland}"
 
 case "$ACTION:$SCHED" in
@@ -37,9 +40,13 @@ case "$ACTION:$SCHED" in
       rc=1
     fi
     if [ -f "$PIDFILE" ]; then
-      kill -INT "$(cat "$PIDFILE")" 2>/dev/null
-      for i in $(seq 50); do kill -0 "$(cat "$PIDFILE")" 2>/dev/null || break; sleep 0.1; done
-      kill -KILL "$(cat "$PIDFILE")" 2>/dev/null
+      spid="$(cat "$PIDFILE")"
+      kill -INT "$spid" 2>/dev/null
+      for i in $(seq 50); do kill -0 "$spid" 2>/dev/null || break; sleep 0.1; done
+      if kill -0 "$spid" 2>/dev/null; then
+        echo "$SCHED (pid $spid) ignored SIGINT for 5 s, killing" >&2
+        kill -KILL "$spid" 2>/dev/null
+      fi
       rm -f "$PIDFILE"
     fi
     ;;
