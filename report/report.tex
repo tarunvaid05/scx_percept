@@ -1,0 +1,357 @@
+\documentclass[letterpaper,twocolumn,10pt]{article}
+\usepackage{usenix2019_v3}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{filecontents}
+\raggedbottom
+
+% Numbers still to be measured (Task 8 gates) are marked \todo{...}.
+% grep -c todo report.tex must reach 0 before submission.
+\newcommand{\todo}[1]{\textcolor{red}{[#1]}}
+
+\begin{filecontents}{\jobname.bib}
+@Misc{schedext,
+  title = {Extensible Scheduler Class ({sched\_ext})},
+  author = {{Linux kernel documentation}},
+  year = {2024},
+  note = {\url{https://docs.kernel.org/scheduler/sched-ext.html}}
+}
+@Misc{scx,
+  title = {sched\_ext schedulers and tools},
+  author = {{sched-ext project}},
+  year = {2026},
+  note = {\url{https://github.com/sched-ext/scx}}
+}
+@Misc{bpfland,
+  title = {{scx\_bpfland}: a vruntime-based {sched\_ext} scheduler for interactive workloads},
+  author = {Andrea Righi},
+  year = {2024},
+  note = {\url{https://github.com/sched-ext/scx}}
+}
+@Misc{lavd,
+  title = {{scx\_lavd}: Latency-criticality Aware Virtual Deadline scheduler},
+  author = {Changwoo Min},
+  year = {2024},
+  note = {\url{https://github.com/sched-ext/scx}}
+}
+@Misc{layered,
+  title = {{scx\_layered}: a highly configurable multi-layer {sched\_ext} scheduler},
+  author = {{Meta Platforms}},
+  year = {2024},
+  note = {\url{https://github.com/sched-ext/scx}}
+}
+@Misc{eevdf,
+  title = {An {EEVDF} {CPU} scheduler for {Linux}},
+  author = {Jonathan Corbet},
+  year = {2023},
+  note = {LWN, \url{https://lwn.net/Articles/925371/}}
+}
+@Misc{jain,
+  title = {A Quantitative Measure of Fairness and Discrimination for Resource Allocation in Shared Computer Systems},
+  author = {Raj Jain and Dah-Ming Chiu and William Hawe},
+  year = {1984},
+  note = {DEC Research Report TR-301}
+}
+\end{filecontents}
+
+\begin{document}
+\date{}
+
+\title{\Large \bf Perceptibility-Aware Scheduling with sched\_ext:\\
+  Design and Evaluation of scx\_percept}
+
+\author{
+{\rm Tarun Vaidhyanathan}\\
+CSE 506, Fall 2026
+}
+
+\maketitle
+
+%-------------------------------------------------------------------------------
+\begin{abstract}
+%-------------------------------------------------------------------------------
+Desktop Linux schedules a browser's compositor thread and a batch
+compiler with the same fairness goal, so a saturated machine feels slow
+even though every task is making progress. \textbf{scx\_percept} is a
+\texttt{sched\_ext} scheduler that classifies tasks as
+\textsc{Perceptible} or \textsc{Background} from explicit perception
+signals (focused window, active audio streams, session infrastructure)
+and intervenes only when the foreground is measurably starving. In the
+\textsc{Normal} state it is a near-fair vruntime scheduler with a weight
+boost; when the p95 runqueue wait of perceptible tasks crosses a
+threshold it enters \textsc{Pressure}, where perceptible tasks get a
+strict queue, preemption, and background work is held to a token-bucket
+budget with a progress floor. Under a saturating background load the
+foreground wake-to-run p95 drops from \todo{4078} to \todo{31}\,$\mu$s
+compared with EEVDF, at a background throughput cost of
+\todo{59}\%. \todo{One-sentence result for the realistic workloads,
+fairness and frame time once measured.}
+\end{abstract}
+
+%-------------------------------------------------------------------------------
+\section{Introduction}
+%-------------------------------------------------------------------------------
+
+\todo{Motivation paragraph from the proposal: Chrome + Claude Code
+contention on a 6c/12t desktop; EEVDF's fairness is the wrong goal when
+one task is being looked at.}
+
+\todo{Why sched\_ext: policy in BPF, userspace daemon for signals, safe
+fallback to EEVDF on error.}
+
+Contributions: (1) a two-state policy that is fair until the foreground
+is observably starving and strict only then; (2) a classification built
+from desktop perception signals with fork inheritance and a CPU-bound
+guard that closes the inheritance loophole; (3) an evaluation on a real
+desktop against EEVDF, EEVDF with \texttt{nice 19} and
+\texttt{scx\_bpfland}, with parameter sweeps that show the latency versus
+throughput trade-off. Section~\ref{sec:limits} states what the design
+does not do.
+
+%-------------------------------------------------------------------------------
+\section{Design}
+\label{sec:design}
+%-------------------------------------------------------------------------------
+
+\paragraph{Classification.} A userspace daemon polls the focused window
+(a GNOME Shell extension exporting the focused PID over D-Bus, every
+100\,ms) and the active PipeWire streams (\texttt{pw-dump}, every
+500\,ms), expands each to its process tree, and writes TGID
+classifications with a timestamp into a BPF hash map. Kernel threads, the
+daemon itself and a static INFRA allow-list (\texttt{pipewire},
+\texttt{wireplumber}, \texttt{gnome-shell}, \texttt{Xwayland},
+\texttt{dbus-*}) are always \textsc{Perceptible}. Children inherit the
+parent's class in \texttt{ops.init\_task}. Entries older than 5\,s are
+stale and fall back to \textsc{Background}, so a dead daemon degrades to
+fair scheduling.
+
+\paragraph{Normal state.} One vruntime-ordered dispatch queue.
+\textsc{Perceptible} tasks run with a $4\times$ weight boost and a 1\,ms
+slice, \textsc{Background} tasks with a 10\,ms slice. An idle task may
+bank at most one slice of credit.
+
+\paragraph{Detector.} \texttt{ops.running} records the runqueue wait of
+each \textsc{Perceptible}, non-CPU-bound task in an 8-bucket histogram;
+a BPF timer closes a 10\,ms window and computes the p95 bucket. After
+$N_{hi}=3$ consecutive windows with p95 $\geq T_{hi}$ the scheduler
+enters \textsc{Pressure}; after $N_{lo}$ windows with p95 $< T_{lo}$ it
+leaves. \todo{Final defaults for $T_{hi}$, $T_{lo}$, $N_{lo}$ from the
+sweeps in Section~\ref{sec:sweeps}.}
+
+\paragraph{Pressure state.} \textsc{Perceptible} tasks move to their own
+queue, drained before the shared one; a perceptible wakeup preempts a
+CPU running background work (\texttt{SCX\_KICK\_PREEMPT}); background
+dispatch pays for its slice from a token bucket refilled at
+\texttt{budget\_pct} (default 25\%) of total CPU capacity every 10\,ms,
+with unused slice time refunded in \texttt{ops.stopping}; a per-task
+progress floor grants one unpaid 1\,ms dispatch per 50\,ms so nothing
+starves. The window timer kicks idle CPUs while budgeted work waits.
+
+\paragraph{CPU-bound guard.} Inheritance has a loophole: \texttt{make
+-j12} in the focused terminal would make twelve compilers
+\textsc{Perceptible}. A perceptible task that exhausts eight consecutive
+slices (measured as time on CPU, since the kernel zeroes the slice on
+preemption) is flagged CPU-bound: it keeps class membership and the
+budget exemption but loses the boost, the strict queue and preemption,
+and its waits no longer feed the detector. The flag clears only after
+four consecutive short slices, so an I/O wait does not hand the boost
+back, and children copy the parent's flag at fork so each fresh
+\texttt{cc} does not start with 8\,ms of boost.
+
+\paragraph{Observability.} Every state change is pushed into a 256-entry
+ring in BPF memory and printed by the daemon as a timestamped
+\texttt{transition} line; Figure~\ref{fig:timeline} is drawn from these.
+
+%-------------------------------------------------------------------------------
+\section{Implementation}
+%-------------------------------------------------------------------------------
+
+\todo{About 1200 lines of C: 600 BPF (\texttt{scx\_percept.bpf.c}),
+300 loader, the rest in header-only policy units (\texttt{detector.h},
+\texttt{budget.h}, \texttt{guard.h}, \texttt{translog.h},
+\texttt{cfgcheck.h}) that compile in both BPF and plain C and carry nine
+native unit-test suites. Update counts before submission.}
+
+\paragraph{Verifier notes.} \todo{What the verifier objected to and how
+it was resolved: affinity check before \texttt{dsq\_move}, bounded
+dispatch scan of eight candidates, task-storage lookups for the parent at
+fork, SCX\_OPS\_ENQ\_LAST handling.}
+
+\paragraph{Test-first.} Each policy unit was written against a failing
+unit test; a whole-branch review before the first load found four
+critical bugs (an affinity check that would have aborted the scheduler on
+entering \textsc{Pressure}, two budget bypasses, a wrong PID filter in
+the latency probe), all fixed before loading.
+
+%-------------------------------------------------------------------------------
+\section{Evaluation}
+\label{sec:eval}
+%-------------------------------------------------------------------------------
+
+\subsection{Setup}
+Six-core, twelve-thread desktop, Ubuntu~24.04, kernel
+\texttt{7.0.0-43-generic}, GNOME~46 on Wayland, PipeWire, Chrome~155.
+Foreground probe: a process that sleeps 1\,ms, wakes, works for
+100\,$\mu$s, marked \textsc{Perceptible}; its wake-to-run latency is
+traced with \texttt{bpftrace} (\texttt{sched\_wakeup} to
+\texttt{sched\_switch}). Background workloads: \texttt{stress-ng} with 24
+CPU workers; a parallel build loop; an agent-like burst of short
+processes; four independent \texttt{stress-ng} trees for fairness.
+Baselines: EEVDF, EEVDF with background at \texttt{nice 19},
+\texttt{scx\_bpfland}~\cite{bpfland}. Each configuration is five 30\,s
+runs; tables report mean $\pm$ sd. \texttt{bpftrace} overhead is included
+in every number.
+
+\subsection{Latency versus baselines}
+\label{sec:latency}
+
+\begin{table}[h]
+  \centering
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{llrrrr}
+    \toprule
+    Workload & Scheduler & p50 & p95 & p99 & bg \\
+    \midrule
+    stress & EEVDF        & \todo{2.4} & \todo{4078} & \todo{7026} & \todo{12930} \\
+    stress & nice 19      & \todo{} & \todo{} & \todo{} & \todo{} \\
+    stress & bpfland      & \todo{} & \todo{} & \todo{} & \todo{} \\
+    stress & percept      & \todo{2.5} & \todo{31} & \todo{336} & \todo{5264} \\
+    \midrule
+    build  & EEVDF        & \todo{} & \todo{} & \todo{} & \todo{} \\
+    build  & percept      & \todo{} & \todo{} & \todo{} & \todo{} \\
+    \midrule
+    agent  & EEVDF        & \todo{} & \todo{} & \todo{} & \todo{} \\
+    agent  & percept      & \todo{} & \todo{} & \todo{} & \todo{} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Foreground wake-to-run latency ($\mu$s) and background
+    throughput (bogo-ops/s or loop iterations), five runs each, final
+    defaults. \todo{Fill from eval/results; replace single-run numbers.}}
+  \label{tab:latency}
+\end{table}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\columnwidth]{figs/latency_by_sched.png}
+  \caption{p95 wake-to-run latency per scheduler and workload (log scale,
+    box over five runs). \todo{Regenerate with all schedulers.}}
+  \label{fig:latency}
+\end{figure}
+
+\todo{Discussion: p50 identical (idle-CPU wakeup is fast under any
+policy); the tail is the difference. How nice 19 and bpfland compare.
+Why percept's throughput sits above the 25\% budget (time in
+\textsc{Normal}).}
+
+\subsection{Parameter sweeps}
+\label{sec:sweeps}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\columnwidth]{figs/tradeoff_t-hi-us.png}
+  \caption{Foreground p95 versus background throughput across $T_{hi}$,
+    five runs per point. \todo{Add budget-pct and n-lo panels.}}
+  \label{fig:tradeoff}
+\end{figure}
+
+\paragraph{$T_{hi}$.} \todo{From the Nov 13 sweep: p95 flat (31--33
+$\mu$s) across 500--4000 $\mu$s, p99 doubles at 4000, throughput moves
+7\%; $T_{hi}$ does not set the background share.}
+
+\paragraph{Hysteresis ($N_{lo}$, $T_{lo}$).} \todo{Transitions per 30 s
+run versus $N_{lo}$ in 20/50/100 and $T_{lo}$ in 250/500/1000 $\mu$s. The
+Nov 13 data showed 67--88 transitions per run at every $T_{hi}$; state
+which setting stops the flapping and what it costs in p99.}
+
+\paragraph{Budget.} \todo{p95 and throughput at budget-pct 10/25/50.
+This is the knob that sets the trade-off; say where the knee is.}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\columnwidth]{figs/state_timeline.png}
+  \caption{\textsc{Normal}/\textsc{Pressure} over one 30\,s run per
+    configuration, from the scheduler's transition log.
+    \todo{Pick runs that show the flapping before and after the
+    hysteresis change.}}
+  \label{fig:timeline}
+\end{figure}
+
+\subsection{Fairness within background}
+\todo{Jain's index~\cite{jain} over four independent stress-ng trees
+under EEVDF and percept (NORMAL and PRESSURE). Expect close to 1.0 in
+both; the floor is what keeps it there under PRESSURE.}
+
+\subsection{Frame time}
+\todo{Chrome rAF frame intervals (p95, p99, frames above 33 ms) for an
+animating tab under the stress workload, EEVDF versus percept, three runs
+each, from eval/results/*-frames.csv.}
+
+\subsection{Audio}
+\todo{PipeWire xruns per run with music playing from an unfocused
+player, EEVDF versus percept, with and without the INFRA allow-list
+(ablation). So far zero xruns in every stress-ng run including EEVDF;
+say so if that holds, and what it means for the allow-list.}
+
+\subsection{CPU-bound guard}
+\todo{Focused \texttt{make -j12}: guard\_flagged count, time to flag per
+compiler, whether PRESSURE triggers; versus the same build unfocused. Name
+the two always-perceptible tasks flagged on an idle desktop.}
+
+%-------------------------------------------------------------------------------
+\section{Limitations}
+\label{sec:limits}
+%-------------------------------------------------------------------------------
+
+\paragraph{Chrome tabs.} All of Chrome is one tree, so a heavy hidden tab
+is as \textsc{Perceptible} as the visible one. Mapping the visible tab to
+its renderer PID (via the DevTools protocol) was a stretch goal and was
+not done; the frame-time result therefore measures Chrome against other
+applications' background work, not against its own tabs.
+
+\paragraph{Signals are trusted.} Any process may open a PipeWire stream
+or sit in the focused window's tree. The guard bounds the boost a cheater
+gains but not its budget exemption. This is policy for a cooperative
+single-user desktop, not a security boundary.
+
+\paragraph{Priority inversion.} A throttled \textsc{Background} lock
+holder stalls a \textsc{Perceptible} waiter for up to the 50\,ms floor
+period; no dependency tracking is done. The dispatch path examines at
+most eight shared-queue candidates, so the floor is checked only for the
+eight oldest by vtime.
+
+\paragraph{Quantised detector.} The p95 the detector sees is a histogram
+bucket lower bound (0/100/250/500/1000/2000/4000/8000\,$\mu$s), so a
+$T_{hi}$ between two bounds behaves like the lower one.
+
+\paragraph{Scope of the evaluation.} One machine, synthetic probes, 30\,s
+runs, \texttt{bpftrace} overhead included. \todo{Anything the realistic
+workloads did not show.}
+
+%-------------------------------------------------------------------------------
+\section{Related Work}
+%-------------------------------------------------------------------------------
+
+\texttt{scx\_bpfland}~\cite{bpfland} and \texttt{scx\_lavd}~\cite{lavd}
+infer interactivity from behaviour (voluntary context switches, latency
+criticality through wake chains); scx\_percept instead takes the
+desktop's own notion of what is being perceived and only becomes strict
+under measured pressure. \texttt{scx\_layered}~\cite{layered} lets an
+operator pin cgroups and comms to layers with explicit CPU shares; the
+budget here is similar in spirit but applied to a class computed from
+live signals rather than static configuration. \todo{One sentence each
+on EEVDF's latency-nice and on cgroup cpu.weight as the mainline
+alternatives, and why neither sees the foreground.}
+
+%-------------------------------------------------------------------------------
+\section{Conclusion}
+%-------------------------------------------------------------------------------
+
+\todo{Three sentences: what was built, the headline numbers, the one
+design change the evaluation forced (hysteresis), and what to do next.}
+
+\bibliographystyle{plain}
+\bibliography{\jobname}
+
+\end{document}
