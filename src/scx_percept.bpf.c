@@ -416,8 +416,13 @@ void BPF_STRUCT_OPS(percept_stopping, struct task_struct *p, bool runnable)
 		/* CPU-bound guard: consecutive exhausted slices flag the task. */
 		if (guard_update(&tctx->full_slices, &tctx->cpu_bound,
 				 guard_slice_exhausted(ran, tctx->slice_ns),
-				 cfg.guard_slices) && !was)
+				 cfg.guard_slices) && !was) {
 			__sync_fetch_and_add(&stats.nr_guard_flagged, 1);
+			/* Rare (once per task): always trace, so the flagged tasks
+			 * can be identified without the per-enqueue --trace noise. */
+			bpf_printk("scx_percept guard pid=%d tgid=%d comm=%s",
+				   p->pid, p->tgid, p->comm);
+		}
 		if (!tctx->cpu_bound)
 			weight *= cfg.weight_boost;
 	}
