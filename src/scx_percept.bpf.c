@@ -421,9 +421,10 @@ void BPF_STRUCT_OPS(percept_stopping, struct task_struct *p, bool runnable)
 	if (tctx && tctx->cls == CLASS_PERCEPTIBLE) {
 		u8 was = tctx->guard.cpu_bound;
 
-		/* CPU-bound guard: consecutive exhausted slices flag the task. */
+		/* CPU-bound guard: consecutive exhausted slices flag the task;
+		 * only voluntary sleeps (!runnable) count toward clearing it. */
 		if (guard_update(&tctx->guard,
-				 guard_slice_exhausted(ran, tctx->slice_ns),
+				 guard_slice_exhausted(ran, tctx->slice_ns), !runnable,
 				 cfg.guard_slices, cfg.guard_clear_slices) && !was) {
 			__sync_fetch_and_add(&stats.nr_guard_flagged, 1);
 			/* Rare (once per task): always trace, so the flagged tasks
@@ -462,12 +463,17 @@ void BPF_STRUCT_OPS(percept_enable, struct task_struct *p)
  * check the INFRA list, and inherit a fresh PERCEPTIBLE class_map entry from
  * the parent process so a child spawned by a focused app is perceptible
  * before the userspace tree walk sees it.
+ *
+ * The parent is `current`: ops.init_task(fork) runs from sched_cgroup_fork()
+ * inside copy_process(), before p->real_parent is set, so p->real_parent still
+ * names the forking task's own parent (the child's grandparent). For a new
+ * thread `current` is a sibling thread; its tgid is the group leader's.
  */
 s32 BPF_STRUCT_OPS_SLEEPABLE(percept_init_task, struct task_struct *p,
 			     struct scx_init_task_args *args)
 {
 	struct task_ctx *tctx, *ptctx;
-	struct task_struct *parent;
+	struct task_struct *cur;
 	struct class_entry *pe;
 	u32 tgid = p->tgid, ptgid;
 
@@ -479,19 +485,16 @@ s32 BPF_STRUCT_OPS_SLEEPABLE(percept_init_task, struct task_struct *p,
 
 	if (!args->fork)
 		return 0;
-	ptgid = BPF_CORE_READ(p, real_parent, tgid);
+	cur = bpf_get_current_task_btf();
+	ptgid = cur->tgid;
+	if (trace_enqueue)	/* gate check: real_parent must be the grandparent here */
+		bpf_printk("scx_percept fork cur=%d real_parent=%d", cur->tgid,
+			   BPF_CORE_READ(p, real_parent, tgid));
 
-	/*
-	 * Guard inheritance: a child of a CPU-bound compiler is a compiler too.
-	 * Processes copy from the real parent, threads from their group leader.
-	 */
-	parent = bpf_task_from_pid(p->pid == tgid ? ptgid : tgid);
-	if (parent) {
-		ptctx = bpf_task_storage_get(&task_ctx_stor, parent, 0, 0);
-		if (ptctx)
-			guard_inherit(&tctx->guard, &ptctx->guard);
-		bpf_task_release(parent);
-	}
+	/* Guard inheritance: a child of a CPU-bound compiler is a compiler too. */
+	ptctx = bpf_task_storage_get(&task_ctx_stor, cur, 0, 0);
+	if (ptctx)
+		guard_inherit(&tctx->guard, &ptctx->guard);
 
 	if (p->pid != tgid)		/* thread, same process: entry already covers it */
 		return 0;

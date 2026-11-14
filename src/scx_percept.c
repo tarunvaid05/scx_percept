@@ -48,7 +48,7 @@ static const char help_fmt[] =
 "      --budget-pct PCT   background CPU share under PRESSURE (25)\n"
 "      --floor-ms MS      background progress floor (50)\n"
 "      --guard-slices N   exhausted slices before CPU-bound flag (8)\n"
-"      --guard-clear-slices N  short slices before the CPU-bound flag clears (4)\n"
+"      --guard-clear-slices N  voluntary sleeps before the CPU-bound flag clears (4)\n"
 "      --weight-boost X   perceptible weight multiplier (4)\n"
 "      --slice-percept-us US / --slice-bg-us US / --slice-bg-pressure-us US\n"
 "      --no-infra-list    ablation: ignore the static INFRA comm list\n";

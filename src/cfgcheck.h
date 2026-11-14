@@ -36,8 +36,8 @@ static inline const char *cfg_validate(const struct percept_cfg *c)
 		return "n-hi, n-lo, window-us, weight-boost, guard-slices, guard-clear-slices and slices must be non-zero";
 	if (c->budget_pct > 100)
 		return "budget-pct must be <= 100";
-	if (c->t_lo_ns >= c->t_hi_ns)
-		return "t-lo-us must be below t-hi-us";
+	if (c->t_lo_ns > c->t_hi_ns)	/* equal is fine: enter at p95 >= t_hi, leave at p95 < t_lo */
+		return "t-lo-us must not exceed t-hi-us";
 	return NULL;
 }
 

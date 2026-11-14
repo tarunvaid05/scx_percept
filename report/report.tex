@@ -155,9 +155,15 @@ slices (measured as time on CPU, since the kernel zeroes the slice on
 preemption) is flagged CPU-bound: it keeps class membership and the
 budget exemption but loses the boost, the strict queue and preemption,
 and its waits no longer feed the detector. The flag clears only after
-four consecutive short slices, so an I/O wait does not hand the boost
-back, and children copy the parent's flag at fork so each fresh
-\texttt{cc} does not start with 8\,ms of boost.
+four voluntary sleeps; preemptions neither count nor reset, and
+exhausted slices in between do not reset the count, so a bursty
+interactive task that sleeps once per frame still clears while a
+single I/O wait does not hand the boost back to a compiler. Children
+copy the parent's flag and exhausted streak at fork. This helps busy
+parents and thread pools; it does little for \texttt{make}, whose
+driver sits in \texttt{wait4} and so is rarely flagged when it forks
+\texttt{cc1}. How quickly a fresh \texttt{cc1} gets flagged is measured
+from the guard trace lines in the evaluation (\todo{cc1 flag latency}).
 
 \paragraph{Observability.} Every state change is pushed into a 256-entry
 ring in BPF memory and printed by the daemon as a timestamped
@@ -322,8 +328,9 @@ most eight shared-queue candidates, so the floor is checked only for the
 eight oldest by vtime.
 
 \paragraph{Quantised detector.} The p95 the detector sees is a histogram
-bucket lower bound (0/100/250/500/1000/2000/4000/8000\,$\mu$s), so a
-$T_{hi}$ between two bounds behaves like the lower one.
+bucket lower bound (0/100/250/500/1000/2000/4000/8000\,$\mu$s) and
+PRESSURE is entered when that bound is $\geq T_{hi}$, so a $T_{hi}$
+between two bounds behaves like the upper one (3000 behaves as 4000).
 
 \paragraph{Scope of the evaluation.} One machine, synthetic probes, 30\,s
 runs, \texttt{bpftrace} overhead included. \todo{Anything the realistic

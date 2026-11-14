@@ -5,7 +5,8 @@
 # desktop user (SUDO_UID) showing eval/chrome/anim.html with the DevTools port
 # open, then per run starts the scheduler (percept marks Chrome's whole process
 # tree PERCEPTIBLE), the background workload, and eval/chrome/frames.py for
-# DURATION s. Appends to eval/results/<date>-frames.csv:
+# DURATION s. Appends to eval/results/<date>-frames.csv (only when the
+# scheduler was still loaded at the end of the run, else the row is rejected):
 #   label,p50,p95,p99,n,long_frames        (label = SCHED-run<N>; ms)
 # Env: DURATION (30), WORKLOAD (eval/workloads/stress.sh), PORT (9222),
 #      SCX_PERCEPT_ARGS, KEEP_CHROME=1 to leave Chrome running afterwards.
@@ -54,9 +55,16 @@ for run in $(seq "$RUNS"); do
     for p in $(cat "$WORK_PIDS"); do renice -n 19 -p "$p" >/dev/null 2>&1; done
     for p in $(cat "$WORK_PIDS"); do for c in $(pgrep -P "$p"); do renice -n 19 -p "$c" >/dev/null 2>&1; done; done
   fi
-  python3 "$ROOT/eval/chrome/frames.py" --port "$PORT" --duration "$DURATION" --out "$OUT" --label "$SCHED-run$run" || status=1
+  # The row goes to a temp file first: it is appended to $OUT only once
+  # baselines.sh stop confirms the scheduler was still loaded for the whole run.
+  rm -f "$TMP/row.csv"
+  python3 "$ROOT/eval/chrome/frames.py" --port "$PORT" --duration "$DURATION" --out "$TMP/row.csv" --label "$SCHED-run$run" || status=1
   wait "$WORK_SH"
-  "$ROOT/eval/baselines.sh" stop "$SCHED" || { echo "scheduler was not running at the end of run $run (row kept, mark it)"; status=1; }
+  if "$ROOT/eval/baselines.sh" stop "$SCHED" && [ -s "$TMP/row.csv" ]; then
+    if [ -s "$OUT" ]; then tail -n +2 "$TMP/row.csv" >> "$OUT"; else cat "$TMP/row.csv" > "$OUT"; fi
+  else
+    echo "rejected: scheduler was not running at the end of run $run (row not written)"; status=1
+  fi
 done
 if [ -z "${KEEP_CHROME:-}" ]; then
   kill "$CHROME_PID" 2>/dev/null; wait "$CHROME_SH" 2>/dev/null

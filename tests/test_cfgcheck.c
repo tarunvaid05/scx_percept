@@ -25,7 +25,9 @@ static void test_cfg_validate(void)
 
 	CHECK(cfg_validate(&c) == NULL);
 	c.t_lo_ns = c.t_hi_ns;
-	CHECK(cfg_validate(&c) && strstr(cfg_validate(&c), "t-lo-us must be below t-hi-us"));
+	CHECK(cfg_validate(&c) == NULL);		/* equal is valid: enter >= t_hi, leave < t_lo */
+	c.t_lo_ns = c.t_hi_ns + 1;
+	CHECK(cfg_validate(&c) && strstr(cfg_validate(&c), "t-lo-us must not exceed t-hi-us"));
 	c = (struct percept_cfg)PERCEPT_CFG_DEFAULTS;
 	c.budget_pct = 101;
 	CHECK(cfg_validate(&c) && strstr(cfg_validate(&c), "budget-pct must be <= 100"));
