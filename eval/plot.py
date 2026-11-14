@@ -28,6 +28,7 @@ def load(path):
         for k in ("p50", "p95", "p99", "bg_throughput"):
             r[k] = float(r.get(k) or 0)
         r["tag"] = r.get("tag") or ""
+        r["jain"] = float(r["jain"]) if r.get("jain") else None
     return rows
 
 

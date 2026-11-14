@@ -3,7 +3,8 @@
 #   SCHED    eevdf | nice19 | bpfland | percept
 #   WORKLOAD eval/workloads/<name>.sh
 # Appends rows to eval/results/<date>.csv:
-#   sched,workload,run,p50,p95,p99,fg_n,bg_throughput,transitions,xruns,tag
+#   sched,workload,run,p50,p95,p99,fg_n,bg_throughput,transitions,xruns,jain,tag
+# jain = Jain's index over $WORK_METRIC.trees (fair.sh), empty for other workloads
 # and keeps each run's scheduler log (stats + "transition" lines) under
 # eval/results/logs/<date>/<sched>_<workload>_<run>[_<tag>].log
 # Env: DURATION (s, default 30), SCX_PERCEPT_ARGS, TAG (extra column value, default "")
@@ -22,7 +23,7 @@ fi
 [ -x "$ROOT/build/fg_probe" ] || { echo "build first: make"; exit 1; }
 [ "$(cat /sys/kernel/sched_ext/state)" = disabled ] || { echo "a sched_ext scheduler is already loaded"; exit 1; }
 OUT="$ROOT/eval/results/$(date +%Y-%m-%d).csv"
-[ -f "$OUT" ] || echo "sched,workload,run,p50,p95,p99,fg_n,bg_throughput,transitions,xruns,tag" > "$OUT"
+[ -f "$OUT" ] || echo "sched,workload,run,p50,p95,p99,fg_n,bg_throughput,transitions,xruns,jain,tag" > "$OUT"
 WNAME="$(basename "$WORKLOAD" .sh)"
 TMP="$(mktemp -d /tmp/scx-eval.XXXXXX)"
 
@@ -39,7 +40,7 @@ for run in $(seq "$RUNS"); do
   "$ROOT/build/fg_probe" 2> "$TMP/probe.err" &
   PROBE_PID=$!
   export PROBE_PID WORK_PIDS="$TMP/work.pids" WORK_METRIC="$TMP/work.metric" SCHED_LOG="$TMP/sched.log" DURATION
-  : > "$WORK_PIDS"; : > "$WORK_METRIC"
+  : > "$WORK_PIDS"; : > "$WORK_METRIC"; rm -f "$WORK_METRIC.trees"
   "$ROOT/eval/baselines.sh" start "$SCHED" || { kill "$PROBE_PID"; rm -rf "$TMP"; exit 1; }
   DURATION=$((DURATION + 5)) bash "$WORKLOAD" &
   WORK_SH=$!
@@ -60,7 +61,8 @@ for run in $(seq "$RUNS"); do
   n="${n:-0}"
   bg=$(cat "$WORK_METRIC" 2>/dev/null | head -1); bg="${bg:-0}"
   tr=$(grep -o 'transitions=[0-9]*' "$TMP/sched.log" 2>/dev/null | tail -1 | cut -d= -f2); tr="${tr:-0}"
-  row="$SCHED,$WNAME,$run,$p50,$p95,$p99,$n,$bg,$tr,$(xruns_delta "$x0" "$x1"),${TAG:-}"
+  jain=""; [ -s "$WORK_METRIC.trees" ] && jain=$(python3 "$ROOT/eval/jain.py" < "$WORK_METRIC.trees")
+  row="$SCHED,$WNAME,$run,$p50,$p95,$p99,$n,$bg,$tr,$(xruns_delta "$x0" "$x1"),$jain,${TAG:-}"
   if [ "$sched_ok" -ne 0 ]; then
     echo "rejected (scheduler was not running at the end of the run, see $TMP/sched.log): $row"
     status=1; TMP="$(mktemp -d /tmp/scx-eval.XXXXXX)"; continue

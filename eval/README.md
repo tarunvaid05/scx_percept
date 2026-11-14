@@ -16,7 +16,7 @@ the probe's wakeup-to-switch latency for `DURATION` s (default 30), then
 append one row to `eval/results/<date>.csv`:
 
 ```
-sched,workload,run,p50,p95,p99,fg_n,bg_throughput,transitions,xruns,tag
+sched,workload,run,p50,p95,p99,fg_n,bg_throughput,transitions,xruns,jain,tag
 ```
 
 - `p50/p95/p99` in microseconds, `fg_n` = samples.
@@ -24,6 +24,7 @@ sched,workload,run,p50,p95,p99,fg_n,bg_throughput,transitions,xruns,tag
   `build_loop.sh` / `agent_loop.sh`.
 - `transitions`: NORMAL/PRESSURE transitions reported by scx_percept (0 for others).
 - `xruns`: PipeWire xrun delta from `pw-top` (0 when nothing is playing).
+- `jain`: Jain's fairness index over per-tree throughput (`fair.sh` only, else empty).
 - `SCX_PERCEPT_ARGS="--t-hi-us 1000"` passes tuning flags; `TAG=...` labels rows.
 
 Each run's scheduler stdout is kept under
@@ -38,7 +39,9 @@ with the log directory, `state_timeline.png` (NORMAL/PRESSURE over time, newest
 12 logs).
 
 Workloads: `stress.sh` (2x nproc stress-ng), `build_loop.sh` (parallel cc of
-`src/*.c`), `agent_loop.sh` (bursts of short grep/sort processes).
+`src/*.c`), `agent_loop.sh` (bursts of short grep/sort processes), `fair.sh`
+(`TREES`, default 4, independent stress-ng trees; per-tree bogo-ops/s feed the
+`jain` column).
 
 ## scx_bpfland baseline
 
