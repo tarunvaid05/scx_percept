@@ -43,6 +43,30 @@ Workloads: `stress.sh` (2x nproc stress-ng), `build_loop.sh` (parallel cc of
 (`TREES`, default 4, independent stress-ng trees; per-tree bogo-ops/s feed the
 `jain` column).
 
+## Chrome frame time
+
+`eval/chrome/anim.html` animates 200 canvas rectangles and records each
+`requestAnimationFrame` interval; `eval/chrome/frames.py` drives it over the
+DevTools protocol (stdlib websocket client, no extra packages) and writes
+`label,p50,p95,p99,n,long_frames` (ms; `long_frames` = intervals above 33.3 ms).
+`eval/run_chrome.sh SCHED RUNS` (root, via `sudo` from the desktop session)
+launches Chrome as the desktop user, marks its process tree perceptible under
+`percept`, runs the stress workload and appends to
+`eval/results/<date>-frames.csv`:
+
+```
+sudo eval/run_chrome.sh eevdf 3
+sudo eval/run_chrome.sh percept 3
+```
+
+Smoke test without root (headless Chrome, ~60 Hz virtual vsync):
+
+```
+google-chrome --headless=new --remote-debugging-port=9333 --user-data-dir=/tmp/cp \
+  file://$PWD/eval/chrome/anim.html &
+python3 eval/chrome/frames.py --port 9333 --duration 3 --out /tmp/f.csv --label smoke
+```
+
 ## scx_bpfland baseline
 
 Needs the Rust toolchain (no sudo) and clang >= 19 (`bpf_addr_space_cast`;

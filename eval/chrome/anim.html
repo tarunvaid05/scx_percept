@@ -1,0 +1,63 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>scx_percept frame probe</title>
+<style>
+  html, body { margin: 0; background: #111; color: #ddd; font: 14px monospace; }
+  canvas { display: block; }
+  #hud { position: fixed; top: 8px; left: 8px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">frames: 0</div>
+<script>
+// Canvas animation driven by requestAnimationFrame. Every frame draws N
+// moving rectangles (enough JS + raster work that the renderer is CPU-active),
+// and records the time since the previous frame in window.__frames (ms).
+// eval/chrome/frames.py calls __start()/__stop() over the DevTools protocol.
+(function () {
+  const N = 200;
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const hud = document.getElementById('hud');
+  let w = 0, h = 0;
+  function resize() {
+    w = canvas.width = window.innerWidth;
+    h = canvas.height = window.innerHeight;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+  const rects = [];
+  for (let i = 0; i < N; i++) {
+    rects.push({ x: Math.random() * 800, y: Math.random() * 600,
+                 dx: (Math.random() - 0.5) * 6, dy: (Math.random() - 0.5) * 6,
+                 hue: (i * 37) % 360 });
+  }
+  window.__frames = [];
+  let recording = false;
+  let last = performance.now();
+  function frame(now) {
+    const dt = now - last;
+    last = now;
+    if (recording) window.__frames.push(dt);
+    ctx.fillStyle = '#111';
+    ctx.fillRect(0, 0, w, h);
+    for (const r of rects) {
+      r.x += r.dx; r.y += r.dy;
+      if (r.x < 0 || r.x > w - 40) r.dx = -r.dx;
+      if (r.y < 0 || r.y > h - 40) r.dy = -r.dy;
+      ctx.fillStyle = 'hsl(' + r.hue + ',70%,55%)';
+      ctx.fillRect(r.x, r.y, 40, 40);
+    }
+    hud.textContent = 'frames: ' + window.__frames.length + (recording ? ' (recording)' : '');
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  window.__start = function () { window.__frames = []; recording = true; return true; };
+  window.__stop = function () { recording = false; return window.__frames; };
+})();
+</script>
+</body>
+</html>
