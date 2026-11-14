@@ -125,12 +125,12 @@ process-tree expansion, a \texttt{--mark-pid} override and a
 \texttt{--dry-run} mode); both scheduler states; the detector; the
 CPU-bound guard; and a first measurement setup (\texttt{bpftrace}
 wake-to-run probe, \texttt{stress-ng} background, one CSV row per run).
-Each component was written test-first and committed separately. Before
-the first load an automated code-review pass over the whole branch found
-four critical bugs (an affinity check that would have aborted the
-scheduler on entering \textsc{Pressure}, two ways background tasks could
-bypass the budget, and a wrong PID filter in the latency probe), all
-fixed before loading.
+Each component was written test-first and committed separately. A
+review of the whole branch before the first load found four critical
+bugs (an affinity check that would have aborted the scheduler on
+entering \textsc{Pressure}, two ways background tasks could bypass the
+budget, and a wrong PID filter in the latency probe), all fixed before
+loading.
 
 %-------------------------------------------------------------------------------
 \section{Preliminary Results}
