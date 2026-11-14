@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""eval/plot.py results.csv outdir/
+"""eval/plot.py results.csv outdir/ [logdir/]
 
 Figures:
   latency_by_sched.png   p95 per scheduler, one panel per workload (untagged rows)
   tradeoff_<param>.png   p95 vs background throughput per sweep value (rows
                          tagged "param=value"), mean with std error bars
+  state_timeline.png     with logdir/: NORMAL/PRESSURE over time, one row per
+                         scheduler log (eval/results/logs/<date>/*.log, newest
+                         12), from its "transition t_ms=... state=..." lines
 """
 import csv
+import glob
 import os
+import re
 import sys
 from collections import defaultdict
 
@@ -82,8 +87,48 @@ def plot_tradeoffs(rows, outdir):
     return outs
 
 
+TRANSITION_RE = re.compile(r"^transition t_ms=([0-9.]+) state=(NORMAL|PRESSURE)")
+MAX_TIMELINE_ROWS = 12
+
+
+def load_transitions(path):
+    """[(t_ms, state)] from one scheduler log; state 1 = PRESSURE."""
+    out = []
+    with open(path) as f:
+        for line in f:
+            m = TRANSITION_RE.match(line)
+            if m:
+                out.append((float(m.group(1)), 1 if m.group(2) == "PRESSURE" else 0))
+    return out
+
+
+def plot_timeline(logdir, outdir):
+    logs = sorted(glob.glob(os.path.join(logdir, "*.log")), key=os.path.getmtime, reverse=True)
+    logs = logs[:MAX_TIMELINE_ROWS]
+    if not logs:
+        return None
+    fig, axes = plt.subplots(len(logs), 1, figsize=(8, 1.2 * len(logs) + 0.8), sharex=True, squeeze=False)
+    for ax, path in zip(axes[:, 0], logs):
+        tr = load_transitions(path)
+        xs = [0.0] + [t for t, _ in tr]
+        ys = [0] + [s for _, s in tr]
+        end = max(xs[-1] * 1.05, 1.0)
+        ax.step(xs + [end], ys + [ys[-1]], where="post")
+        ax.set_ylim(-0.2, 1.2)
+        ax.set_yticks([0, 1])
+        ax.set_yticklabels(["NORMAL", "PRESSURE"], fontsize=7)
+        ax.set_ylabel(os.path.splitext(os.path.basename(path))[0], rotation=0, ha="right", fontsize=7)
+        ax.text(0.99, 0.8, "%d transitions" % len(tr), transform=ax.transAxes, ha="right", fontsize=7)
+    axes[-1, 0].set_xlabel("time since scheduler attach (ms)")
+    fig.tight_layout()
+    out = os.path.join(outdir, "state_timeline.png")
+    fig.savefig(out, dpi=120)
+    plt.close(fig)
+    return out
+
+
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         print(__doc__)
         sys.exit(2)
     rows = load(sys.argv[1])
@@ -93,6 +138,10 @@ def main():
     if out:
         made.append(out)
     made += plot_tradeoffs(rows, sys.argv[2])
+    if len(sys.argv) == 4:
+        out = plot_timeline(sys.argv[3], sys.argv[2])
+        if out:
+            made.append(out)
     for m in made:
         print(m)
 

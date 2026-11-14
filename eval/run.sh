@@ -3,7 +3,9 @@
 #   SCHED    eevdf | nice19 | bpfland | percept
 #   WORKLOAD eval/workloads/<name>.sh
 # Appends rows to eval/results/<date>.csv:
-#   sched,workload,run,p50,p95,p99,fg_n,bg_throughput,transitions,xruns
+#   sched,workload,run,p50,p95,p99,fg_n,bg_throughput,transitions,xruns,tag
+# and keeps each run's scheduler log (stats + "transition" lines) under
+# eval/results/logs/<date>/<sched>_<workload>_<run>[_<tag>].log
 # Env: DURATION (s, default 30), SCX_PERCEPT_ARGS, TAG (extra column value, default "")
 #      MIN_N (default 100): rows with fewer latency samples are rejected (exit 1)
 # xruns is NA when PipeWire is unreachable (pw-top needs the desktop user's
@@ -68,6 +70,11 @@ for run in $(seq "$RUNS"); do
     status=1; continue
   fi
   echo "$row" | tee -a "$OUT"
+  if [ -s "$TMP/sched.log" ]; then
+    LOGDIR="$ROOT/eval/results/logs/$(date +%Y-%m-%d)"; mkdir -p "$LOGDIR"
+    suffix=""; [ -n "${TAG:-}" ] && suffix="_$(echo "$TAG" | tr '/=' '--')"
+    cp "$TMP/sched.log" "$LOGDIR/${SCHED}_${WNAME}_${run}${suffix}.log"
+  fi
 done
 rm -rf "$TMP"
 exit "$status"

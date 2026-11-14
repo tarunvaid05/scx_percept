@@ -22,6 +22,7 @@
 #include "pidset.h"
 #include "proctree.h"
 #include "signals.h"
+#include "translog.h"
 #include "scx_percept.skel.h"
 
 static const char help_fmt[] =
@@ -87,6 +88,23 @@ static void sigint_handler(int sig)
 }
 
 static void print_stats(struct scx_percept *skel);
+
+/* Print every state change since the last call, as ms since the scheduler attached. */
+static void print_transitions(struct scx_percept *skel, __u64 *seen, __u64 start_ns)
+{
+	struct translog_entry ent[TRANSLOG_SIZE];
+	__u64 lost;
+	int n = translog_drain(&skel->bss->translog, seen, ent, TRANSLOG_SIZE, &lost);
+
+	if (lost)
+		printf("transition lost=%llu\n", (unsigned long long)lost);
+	for (int i = 0; i < n; i++)
+		printf("transition t_ms=%.1f state=%s\n",
+		       (double)(ent[i].ts_ns - start_ns) / 1e6,
+		       ent[i].state == STATE_PRESSURE ? "PRESSURE" : "NORMAL");
+	if (n || lost)
+		fflush(stdout);
+}
 
 struct poller {
 	struct pidset cur, prev;
@@ -162,6 +180,7 @@ static __u64 run(struct scx_percept *skel, struct bpf_link **link)
 {
 	struct poller P = { .focus = -1 };
 	int map_fd = -1;
+	__u64 start_ns = monotonic_now_ns(), trans_seen = 0;
 
 	if (!dry_run) {
 		*link = SCX_OPS_ATTACH(skel, percept_ops, scx_percept);
@@ -185,6 +204,7 @@ static __u64 run(struct scx_percept *skel, struct bpf_link **link)
 				print_set(&P);
 		} else {
 			poller_apply(&P, map_fd, refresh);
+			print_transitions(skel, &trans_seen, start_ns);
 			if (refresh)
 				print_stats(skel);
 		}

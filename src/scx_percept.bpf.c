@@ -16,6 +16,7 @@
 #include "detector.h"
 #include "budget.h"
 #include "guard.h"
+#include "translog.h"
 
 char _license[] SEC("license") = "GPL";
 
@@ -37,6 +38,7 @@ struct percept_stats stats;
 
 static u64 vtime_now;
 struct detector_state det;		/* read by userspace for the stats line */
+struct translog translog;		/* state changes, drained by userspace */
 
 struct window_timer {
 	struct bpf_timer timer;
@@ -522,8 +524,10 @@ static int window_timerfn(void *map, int *key, struct bpf_timer *timer)
 
 	new = detector_tick(&det, &cfg);
 	stats.state = new;
-	if (new != old)
+	if (new != old) {
 		__sync_fetch_and_add(&stats.nr_transitions, 1);
+		translog_push(&translog, bpf_ktime_get_ns(), new);
+	}
 
 	/*
 	 * Deferred background tasks wait in DSQ_SHARED with no event to wake an

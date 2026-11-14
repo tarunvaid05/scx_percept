@@ -26,6 +26,17 @@ sched,workload,run,p50,p95,p99,fg_n,bg_throughput,transitions,xruns,tag
 - `xruns`: PipeWire xrun delta from `pw-top` (0 when nothing is playing).
 - `SCX_PERCEPT_ARGS="--t-hi-us 1000"` passes tuning flags; `TAG=...` labels rows.
 
+Each run's scheduler stdout is kept under
+`eval/results/logs/<date>/<sched>_<workload>_<run>[_<tag>].log`: the
+once-a-second `state=... p95_us=...` stats line plus one
+`transition t_ms=<ms since attach> state=<NORMAL|PRESSURE>` line per state
+change (from a 256-entry ring in BPF; `transition lost=N` reports overflow).
+
+Plots: `python3 eval/plot.py eval/results/<date>.csv figs/ [eval/results/logs/<date>/]`
+makes `latency_by_sched.png`, `tradeoff_<param>.png` per swept parameter and,
+with the log directory, `state_timeline.png` (NORMAL/PRESSURE over time, newest
+12 logs).
+
 Workloads: `stress.sh` (2x nproc stress-ng), `build_loop.sh` (parallel cc of
 `src/*.c`), `agent_loop.sh` (bursts of short grep/sort processes).
 
