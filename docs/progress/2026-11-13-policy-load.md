@@ -51,3 +51,48 @@ percept,stress,1,2.5,31.2,336.0,22176,5264.48,51,0,
   candidate for the Task 10 sweep (`n-lo`, `t-lo-us`).
 - xruns 0 (PipeWire reachable via SUDO_UID).
 - No baseline row yet: `eval/baselines.sh` (eevdf, nice19, bpfland) still to run for the comparison.
+
+# 2026-11-13: eevdf baseline (same workload, no scheduler loaded)
+
+Command: `sudo eval/run.sh eevdf eval/workloads/stress.sh 1`.
+
+```
+eevdf,stress,1,2.4,4078.1,7026.3,15051,12930.20,0,0,
+```
+
+| sched   | p50 us | p95 us | p99 us | fg_n  | bg bogo-ops |
+|---------|--------|--------|--------|-------|-------------|
+| eevdf   | 2.4    | 4078.1 | 7026.3 | 15051 | 12930.20    |
+| percept | 2.5    | 31.2   | 336.0  | 22176 | 5264.48     |
+
+- Perceptible probe p95 wake-to-run: 4.08 ms under EEVDF vs 31 us under scx_percept (about 130x);
+  p99 7.0 ms vs 0.34 ms. p50 identical (an idle-CPU wakeup is fast under both).
+- Background throughput under scx_percept is 41 % of EEVDF's: the 25 % PRESSURE budget plus the
+  perceptible probe's own CPU. This is the intended trade; the sweep quantifies where it sits.
+- fg_n higher under percept (22176 vs 15051): the probe wakes more often when it is not delayed.
+
+# 2026-11-13: Task 10 gate (t-hi-us sweep, 5 runs per value)
+
+Command: `sudo RUNS=5 eval/sweep.sh t-hi-us 500 1000 2000 4000` (stress.sh, 24 workers, 30 s each).
+All 20 rows landed; full CSV committed as `docs/progress/2026-11-13-results.csv`.
+Plots: `docs/progress/figs/latency_by_sched.png`, `docs/progress/figs/tradeoff_t-hi-us.png`
+(`python3 eval/plot.py eval/results/2026-11-13.csv docs/progress/figs/`).
+
+| t_hi (us) | p95 us (mean +- sd) | p99 us (mean +- sd) | bg bogo-ops (mean +- sd) | transitions / 30 s |
+|-----------|---------------------|---------------------|--------------------------|--------------------|
+| 500       | 31.3 +- 0.2         | 837 +- 554          | 5243 +- 67               | 87.8               |
+| 1000      | 31.6 +- 0.2         | 726 +- 121          | 5389 +- 155              | 74.6               |
+| 2000      | 31.9 +- 0.5         | 835 +- 396          | 5614 +- 172              | 67.0               |
+| 4000      | 32.9 +- 0.6         | 2041 +- 530         | 5622 +- 93               | 76.6               |
+
+- Gate passes: sweep ran end to end, every value loaded, ran, and unloaded cleanly, tradeoff plot produced.
+- p95 is flat (31-33 us) across an 8x range of t_hi: once PRESSURE engages, the strict perceptible queue
+  bounds the probe's wait regardless of the trigger threshold. p95 alone does not discriminate t_hi.
+- p99 is where t_hi shows: 4000 us doubles the tail (2.0 ms vs 0.7-0.8 ms) because the detector
+  waits longer before entering PRESSURE after each exit. 1000 us has the tightest p99 and smallest spread.
+- Background throughput moves only 7 % (5243 -> 5622) over the same range: the budget (25 %), not t_hi,
+  sets the background share. Lowering t_hi is cheap.
+- Transitions stay at 2-3 per second for every value; t_hi does not fix the flapping noted at the
+  Task 9 gate. Next sweep: `n-lo` (exit hysteresis) and `t-lo-us`.
+- Candidate default change: t_hi 2000 -> 1000 us (same p95, better p99, -4 % bg throughput). Not applied
+  yet; decide after the n-lo sweep since the two interact.
