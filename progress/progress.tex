@@ -98,7 +98,7 @@ before moving a task to another CPU's local queue, and the
 \texttt{SCX\_OPS\_ENQ\_LAST} handling that keeps a background task from
 refilling its own slice under \textsc{Pressure}). Figure~\ref{fig:callback}
 is the required screenshot: the left terminal runs the daemon with
-\texttt{--verbose --trace}; the right shows
+\texttt{-{}-verbose -{}-trace}; the right shows
 \texttt{/sys/kernel/sched\_ext/root/ops} reporting \texttt{percept} and
 \texttt{bpf\_trace\_printk} lines from \texttt{ops.enqueue} with each
 enqueued PID and class. Over a 30\,s idle run the callback fired 4845
@@ -121,8 +121,8 @@ times, 3708 of them for perceptible tasks, with zero class-map errors.
 the INFRA allow-list (matched on the thread-group leader's comm so that
 worker threads of \texttt{pipewire} and \texttt{gnome-shell} are
 covered); the userspace signal loop (\texttt{pw-dump} parsing,
-process-tree expansion, a \texttt{--mark-pid} override and a
-\texttt{--dry-run} mode); both scheduler states; the detector; the
+process-tree expansion, a \texttt{-{}-mark-pid} override and a
+\texttt{-{}-dry-run} mode); both scheduler states; the detector; the
 CPU-bound guard; and a first measurement setup (\texttt{bpftrace}
 wake-to-run probe, \texttt{stress-ng} background, one CSV row per run).
 Each component was written test-first and committed separately. I
@@ -140,7 +140,7 @@ All numbers below come from the controlled workload only: 24
 \texttt{stress-ng} CPU workers on 12 hardware threads for 30\,s, with a
 foreground probe that sleeps 1\,ms, wakes, does about 100\,$\mu$s of work,
 and records its wake-to-run latency. The probe is marked via
-\texttt{--mark-pid} and focus is disabled (\texttt{--no-focus}) so the
+\texttt{-{}-mark-pid} and focus is disabled (\texttt{-{}-no-focus}) so the
 terminal running the workload is not perceptible itself. Background cost
 is \texttt{stress-ng} bogo-ops over the run.
 
@@ -253,9 +253,9 @@ I/O gets the boost.
 
 \paragraph{Focus signal.} The GNOME Shell extension that exports the
 focused window's PID did not work until this week: it was installed but
-never enabled. It works now and \texttt{--dry-run} shows the focused
+never enabled. It works now and \texttt{-{}-dry-run} shows the focused
 terminal's tree as \textsc{Perceptible}; results here still use
-\texttt{--mark-pid}.
+\texttt{-{}-mark-pid}.
 
 \paragraph{Guard flags on an idle desktop.} With nothing marked, two
 always-perceptible tasks are flagged CPU-bound. The guard cannot tell a
