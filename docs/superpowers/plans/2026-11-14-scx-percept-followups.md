@@ -178,7 +178,7 @@ static void test_guard_inherit_copies_flag(void)
 - [x] **Step 1: Install Rust (no sudo)**: `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal` then `source ~/.cargo/env`; `rustc --version` >= 1.91.
 - [x] **Step 2: `cd third_party/scx && cargo build --release -p scx_bpfland`** (background, 10-20 min). Expected: `third_party/scx/target/release/scx_bpfland` exists and `--help` runs.
 - [x] **Step 3: If the build needs system packages that are missing, record the exact `apt install` line in README under a GATE note and stop this task.**
-- [ ] **Step 4: Commit** README changes if any: `docs: scx_bpfland build notes`
+- [x] **Step 4: Commit** README changes if any: `docs: scx_bpfland build notes` — nothing to commit: README notes landed in the Task 6 ruling commit.
 
 ---
 
@@ -209,12 +209,12 @@ static void test_guard_inherit_copies_flag(void)
 
 **Files:** `src/scx_percept.bpf.c` (init_task, stopping), `src/guard.h`, `tests/test_guard.c`, `src/cfgcheck.h`, `tests/test_cfgcheck.c`, `eval/run_chrome.sh`, `eval/README.md`, `report/report.tex`, `eval/sweep.sh` (example unchanged, now works)
 
-- [ ] **Step 1 (C1): init_task fork branch uses `bpf_get_current_task_btf()` as the parent (real_parent is still the grandparent at this point); `ptgid = cur->tgid`; drop `bpf_task_from_pid`/`bpf_task_release`. Add an ungated `bpf_printk("scx_percept fork cur=%d real_parent=%d", cur->tgid, BPF_CORE_READ(p, real_parent, tgid))` behind `trace_enqueue` so the gate can confirm the ordering on the user's kernel.**
-- [ ] **Step 2 (I1): RED — `tests/test_guard.c`: `guard_update(&g, exhausted, voluntary, threshold, clear_threshold)`: flagged task with pattern (exhausted, exhausted, voluntary-short) x4 clears after the 4th voluntary sleep; preempted short slices (voluntary=0) neither count nor reset; exhausted slices do not reset the voluntary count. Then GREEN in `src/guard.h`; `ops.stopping` passes `!runnable` as voluntary. Report text 159-160 (I3) softened: inheritance helps busy parents/thread pools, cc1 flag speed measured in the gate.**
-- [ ] **Step 3 (I2): `cfg_validate` rejects only `t_lo_ns > t_hi_ns`; message `t-lo-us must not exceed t-hi-us`; test: equal is valid, greater is rejected; `./build/scx_percept --t-hi-us 500 --dry-run` accepted.**
-- [ ] **Step 4 (I4): `run_chrome.sh` writes `frames.py` output to `$TMP/row.csv`, appends to `$OUT` only when `baselines.sh stop` succeeded, else prints `rejected`.**
-- [ ] **Step 5 (I5): README M15 note and `report/report.tex` Limitations: a `T_hi` between bounds behaves like the UPPER bound (3000 behaves as 4000) because entry is `p95 >= T_hi` on bucket lower bounds.**
-- [ ] **Step 6: `make && make test` → OK; commit `fix: final-review pass (fork parent via current, voluntary-sleep guard clear, t_lo<=t_hi, chrome row validity, quantisation direction)`; ledger `Final: fixed ...` lines; delete workspace per executing-plans.**
+- [x] **Step 1 (C1): init_task fork branch uses `bpf_get_current_task_btf()` as the parent (real_parent is still the grandparent at this point); `ptgid = cur->tgid`; drop `bpf_task_from_pid`/`bpf_task_release`. Add an ungated `bpf_printk("scx_percept fork cur=%d real_parent=%d", cur->tgid, BPF_CORE_READ(p, real_parent, tgid))` behind `trace_enqueue` so the gate can confirm the ordering on the user's kernel.**
+- [x] **Step 2 (I1): RED — `tests/test_guard.c`: `guard_update(&g, exhausted, voluntary, threshold, clear_threshold)`: flagged task with pattern (exhausted, exhausted, voluntary-short) x4 clears after the 4th voluntary sleep; preempted short slices (voluntary=0) neither count nor reset; exhausted slices do not reset the voluntary count. Then GREEN in `src/guard.h`; `ops.stopping` passes `!runnable` as voluntary. Report text 159-160 (I3) softened: inheritance helps busy parents/thread pools, cc1 flag speed measured in the gate.**
+- [x] **Step 3 (I2): `cfg_validate` rejects only `t_lo_ns > t_hi_ns`; message `t-lo-us must not exceed t-hi-us`; test: equal is valid, greater is rejected; `./build/scx_percept --t-hi-us 500 --dry-run` accepted.**
+- [x] **Step 4 (I4): `run_chrome.sh` writes `frames.py` output to `$TMP/row.csv`, appends to `$OUT` only when `baselines.sh stop` succeeded, else prints `rejected`.**
+- [x] **Step 5 (I5): README M15 note and `report/report.tex` Limitations: a `T_hi` between bounds behaves like the UPPER bound (3000 behaves as 4000) because entry is `p95 >= T_hi` on bucket lower bounds.**
+- [x] **Step 6: `make && make test` → OK; commit `fix: final-review pass (fork parent via current, voluntary-sleep guard clear, t_lo<=t_hi, chrome row validity, quantisation direction)`; ledger `Final: fixed ...` lines; delete workspace per executing-plans.**
 - [ ] **Step 7 (GATE, user): `sudo scripts/run_gates.sh`; then fill `report/report.tex` todos from `eval/results/`.**
 
 ---
