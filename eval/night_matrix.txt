@@ -1,0 +1,113 @@
+# eval/night_matrix.txt -- configurations for `sudo scripts/run_gates.sh night`
+# One line per configuration: SCHED|WORKLOAD|TAG|PROBE_ARGS|SCX_PERCEPT_ARGS
+#   SCHED     eevdf | nice19 | idle | percept        WORKLOAD  eval/workloads/<name>.sh
+#   TAG       value of the CSV tag column (empty = the scheduler's defaults)
+#   PROBE     fg_probe "WORK_US SLEEP_US"; empty = 100 1000 (1 kHz, 100 us bursts);
+#             "4000 12667" = frame-like (4 ms of work every 16.7 ms)
+# Every round runs each line once (30 s), in a fresh random order.
+# A tag that is "cg" or starts with "cg-" also sets PROBE_CGROUP=1 (see eval/run.sh):
+#   the probe runs in its own cgroup instead of sharing the workload's.
+# Tags never contain '=' so eval/plot.py's one-parameter sweep plots ignore them.
+
+
+# Baselines on every workload (EEVDF; EEVDF with the workload at nice 19; EEVDF with the workload in SCHED_IDLE)
+eevdf|stress|||
+eevdf|stress_1x|||
+eevdf|stress_05x|||
+eevdf|build_loop|||
+eevdf|agent_loop|||
+eevdf|fair|||
+nice19|stress|||
+nice19|stress_1x|||
+nice19|stress_05x|||
+nice19|build_loop|||
+nice19|agent_loop|||
+nice19|fair|||
+idle|stress|||
+idle|stress_1x|||
+idle|stress_05x|||
+idle|build_loop|||
+idle|agent_loop|||
+idle|fair|||
+
+# percept: shipped defaults (n-lo 20, budget 25) on every workload
+percept|stress|||
+percept|stress_1x|||
+percept|stress_05x|||
+percept|build_loop|||
+percept|agent_loop|||
+percept|fair|||
+
+# percept: n-lo 50 only (isolates the hysteresis change)
+percept|stress|nlo50||--n-lo 50
+percept|build_loop|nlo50||--n-lo 50
+percept|agent_loop|nlo50||--n-lo 50
+
+# percept: tuned candidate, n-lo 50 + budget 50, on every workload
+percept|stress|nlo50-b50||--n-lo 50 --budget-pct 50
+percept|stress_1x|nlo50-b50||--n-lo 50 --budget-pct 50
+percept|stress_05x|nlo50-b50||--n-lo 50 --budget-pct 50
+percept|build_loop|nlo50-b50||--n-lo 50 --budget-pct 50
+percept|agent_loop|nlo50-b50||--n-lo 50 --budget-pct 50
+percept|fair|nlo50-b50||--n-lo 50 --budget-pct 50
+
+# percept: n-lo 50 + budget 75
+percept|stress|nlo50-b75||--n-lo 50 --budget-pct 75
+percept|build_loop|nlo50-b75||--n-lo 50 --budget-pct 75
+percept|agent_loop|nlo50-b75||--n-lo 50 --budget-pct 75
+
+# Budget curve at n-lo 50 on stress (25, 50, 75 are above)
+percept|stress|nlo50-b10||--n-lo 50 --budget-pct 10
+percept|stress|nlo50-b90||--n-lo 50 --budget-pct 90
+
+# One-parameter variations around the tuned candidate, stress
+percept|stress|nlo50-b50-thi1000||--n-lo 50 --budget-pct 50 --t-hi-us 1000
+percept|stress|nlo50-b50-thi4000||--n-lo 50 --budget-pct 50 --t-hi-us 4000
+percept|stress|nlo50-b50-sbp5||--n-lo 50 --budget-pct 50 --slice-bg-pressure-us 5000
+percept|stress|nlo50-b50-sbp40||--n-lo 50 --budget-pct 50 --slice-bg-pressure-us 40000
+percept|stress|nlo50-b50-floor20||--n-lo 50 --budget-pct 50 --floor-ms 20
+percept|stress|nlo50-b50-floor100||--n-lo 50 --budget-pct 50 --floor-ms 100
+percept|stress|nlo50-b50-nhi1||--n-lo 50 --budget-pct 50 --n-hi 1
+percept|stress|nlo50-b50-nhi10||--n-lo 50 --budget-pct 50 --n-hi 10
+percept|stress|nlo50-b50-win5||--n-lo 50 --budget-pct 50 --window-us 5000
+percept|stress|nlo50-b50-win20||--n-lo 50 --budget-pct 50 --window-us 20000
+percept|stress|nlo50-b50-sp500||--n-lo 50 --budget-pct 50 --slice-percept-us 500
+percept|stress|nlo50-b50-sp2000||--n-lo 50 --budget-pct 50 --slice-percept-us 2000
+percept|stress|nlo50-b50-wb1||--n-lo 50 --budget-pct 50 --weight-boost 1
+percept|stress|nlo50-b50-wb8||--n-lo 50 --budget-pct 50 --weight-boost 8
+percept|stress|nlo50-b50-noinfra||--n-lo 50 --budget-pct 50 --no-infra-list
+percept|stress|nlo30-b50||--n-lo 30 --budget-pct 50
+percept|stress|nlo100-b50||--n-lo 100 --budget-pct 50
+
+# Unsaturated build: does a higher entry threshold or no weight boost remove the regression?
+percept|build_loop|nlo50-b50-thi4000||--n-lo 50 --budget-pct 50 --t-hi-us 4000
+percept|build_loop|nlo50-b50-thi8000||--n-lo 50 --budget-pct 50 --t-hi-us 8000
+percept|build_loop|nlo50-b50-wb1||--n-lo 50 --budget-pct 50 --weight-boost 1
+
+# Agent bursts: recover throughput
+percept|agent_loop|nlo50-b90||--n-lo 50 --budget-pct 90
+percept|agent_loop|nlo50-b50-sbp5||--n-lo 50 --budget-pct 50 --slice-bg-pressure-us 5000
+percept|agent_loop|nlo50-b50-thi1000||--n-lo 50 --budget-pct 50 --t-hi-us 1000
+
+# Frame-like foreground task (4 ms of work every 16.7 ms): lateness and stretch map to dropped frames
+eevdf|stress|frame|4000 12667|
+nice19|stress|frame|4000 12667|
+idle|stress|frame|4000 12667|
+percept|stress|frame|4000 12667|
+percept|stress|frame-nlo50-b50|4000 12667|--n-lo 50 --budget-pct 50
+eevdf|agent_loop|frame|4000 12667|
+nice19|agent_loop|frame|4000 12667|
+idle|agent_loop|frame|4000 12667|
+percept|agent_loop|frame|4000 12667|
+percept|agent_loop|frame-nlo50-b50|4000 12667|--n-lo 50 --budget-pct 50
+
+# Probe in its own cgroup: what stock EEVDF group scheduling already gives a foreground app
+# that is not in the same systemd scope as the background work
+eevdf|stress|cg||
+eevdf|stress_1x|cg||
+eevdf|build_loop|cg||
+eevdf|agent_loop|cg||
+eevdf|stress|cg-frame|4000 12667|
+eevdf|agent_loop|cg-frame|4000 12667|
+percept|stress|cg-nlo50-b50||--n-lo 50 --budget-pct 50
+percept|agent_loop|cg-nlo50-b50||--n-lo 50 --budget-pct 50

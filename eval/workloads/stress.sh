@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# CPU saturation: 2x nproc stress-ng workers for $DURATION s.
+# CPU saturation: $STRESS_WORKERS (default 2x nproc) stress-ng workers for $DURATION s.
 # Writes background PIDs to $WORK_PIDS, bogo-ops to $WORK_METRIC.
 set -u
 DURATION="${DURATION:-30}"; WORK_PIDS="${WORK_PIDS:-/dev/null}"; WORK_METRIC="${WORK_METRIC:-/dev/null}"
-stress-ng --cpu "$(( $(nproc) * 2 ))" --timeout "$DURATION" --metrics-brief >"$WORK_METRIC.raw" 2>&1 &
+stress-ng --cpu "${STRESS_WORKERS:-$(( $(nproc) * 2 ))}" --timeout "$DURATION" --metrics-brief >"$WORK_METRIC.raw" 2>&1 &
 P=$!
 sleep 0.5
 { echo "$P"; pgrep -P "$P"; } > "$WORK_PIDS"

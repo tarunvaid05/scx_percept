@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # eval/run_chrome.sh SCHED RUNS   -- run as root via sudo from the desktop session
-#   SCHED  eevdf | nice19 | bpfland | percept
+#   SCHED  eevdf | nice19 | idle | bpfland | percept
 # Chrome frame time under the stress workload: launches google-chrome as the
 # desktop user (SUDO_UID) showing eval/chrome/anim.html with the DevTools port
 # open, then per run starts the scheduler (percept marks Chrome's whole process
@@ -9,7 +9,8 @@
 # scheduler was still loaded at the end of the run, else the row is rejected):
 #   label,p50,p95,p99,n,long_frames        (label = SCHED-run<N>; ms)
 # Env: DURATION (30), WORKLOAD (eval/workloads/stress.sh), PORT (9222),
-#      SCX_PERCEPT_ARGS, KEEP_CHROME=1 to leave Chrome running afterwards.
+#      SCX_PERCEPT_ARGS, KEEP_CHROME=1 to leave Chrome running afterwards,
+#      TAG (appended to the label: SCHED-TAG-run<N>), SCX_EVAL_DATE (file label).
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCHED="$1"; RUNS="${2:-1}"
@@ -21,7 +22,7 @@ PORT="${PORT:-9222}"
 [ "$(cat /sys/kernel/sched_ext/state)" = disabled ] || { echo "a sched_ext scheduler is already loaded"; exit 1; }
 USER_NAME="$(id -nu "$SUDO_UID")"
 export XDG_RUNTIME_DIR="/run/user/$SUDO_UID"
-OUT="$ROOT/eval/results/$(date +%Y-%m-%d)-frames.csv"
+OUT="$ROOT/eval/results/${SCX_EVAL_DATE:-$(date +%Y-%m-%d)}-frames.csv"
 TMP="$(mktemp -d /tmp/scx-chrome.XXXXXX)"
 chown "$SUDO_UID" "$TMP"
 
@@ -55,10 +56,14 @@ for run in $(seq "$RUNS"); do
     for p in $(cat "$WORK_PIDS"); do renice -n 19 -p "$p" >/dev/null 2>&1; done
     for p in $(cat "$WORK_PIDS"); do for c in $(pgrep -P "$p"); do renice -n 19 -p "$c" >/dev/null 2>&1; done; done
   fi
+  if [ "$SCHED" = idle ]; then
+    for p in $(cat "$WORK_PIDS"); do chrt -a -i -p 0 "$p" >/dev/null 2>&1; done
+    for p in $(cat "$WORK_PIDS"); do for c in $(pgrep -P "$p"); do chrt -a -i -p 0 "$c" >/dev/null 2>&1; done; done
+  fi
   # The row goes to a temp file first: it is appended to $OUT only once
   # baselines.sh stop confirms the scheduler was still loaded for the whole run.
   rm -f "$TMP/row.csv"
-  python3 "$ROOT/eval/chrome/frames.py" --port "$PORT" --duration "$DURATION" --out "$TMP/row.csv" --label "$SCHED-run$run" || status=1
+  python3 "$ROOT/eval/chrome/frames.py" --port "$PORT" --duration "$DURATION" --out "$TMP/row.csv" --label "$SCHED${TAG:+-$TAG}-run$run" || status=1
   wait "$WORK_SH"
   if "$ROOT/eval/baselines.sh" stop "$SCHED" && [ -s "$TMP/row.csv" ]; then
     if [ -s "$OUT" ]; then tail -n +2 "$TMP/row.csv" >> "$OUT"; else cat "$TMP/row.csv" > "$OUT"; fi

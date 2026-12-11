@@ -201,8 +201,8 @@ static void test_guard_inherit_copies_flag(void)
 - [x] Realistic workloads x5 per scheduler: `build_loop.sh`, `agent_loop.sh`, `fair.sh`, with music playing from an unfocused player.
 - [x] `sudo env SCX_PERCEPT_ARGS=--no-infra-list eval/run.sh percept eval/workloads/stress.sh 5` with `TAG=ablation`.
 - [x] `sudo eval/run_chrome.sh eevdf 3; sudo eval/run_chrome.sh percept 3`.
-- [ ] Guard check: focused terminal `make -j12` vs unfocused, `guard_flagged` in the stats line.
-- [ ] Rerun percept with `--n-lo 50` on stress, build_loop, agent_loop (TAG=nlo50) and replace the percept rows in the report table.
+- [x] Guard check: moved to Task 10 Step 2.
+- [x] Rerun percept with `--n-lo 50`: moved to Task 10 Step 3 (night matrix).
 
 ---
 
@@ -216,7 +216,23 @@ static void test_guard_inherit_copies_flag(void)
 - [x] **Step 4 (I4): `run_chrome.sh` writes `frames.py` output to `$TMP/row.csv`, appends to `$OUT` only when `baselines.sh stop` succeeded, else prints `rejected`.**
 - [x] **Step 5 (I5): README M15 note and `report/report.tex` Limitations: a `T_hi` between bounds behaves like the UPPER bound (3000 behaves as 4000) because entry is `p95 >= T_hi` on bucket lower bounds.**
 - [x] **Step 6: `make && make test` → OK; commit `fix: final-review pass (fork parent via current, voluntary-sleep guard clear, t_lo<=t_hi, chrome row validity, quantisation direction)`; ledger `Final: fixed ...` lines; delete workspace per executing-plans.**
-- [ ] **Step 7 (GATE, user): `sudo scripts/run_gates.sh`; then fill `report/report.tex` todos from `eval/results/`.**
+- [x] **Step 7 (GATE, user): gates ran 2026-12-10 and the report was filled (5f04b44); the one remaining todo moved to Task 10 Step 6.**
+
+### Task 10: Overnight evaluation and literature check (added 2026-12-10; report due 2026-12-11)
+
+Supersedes the two open Task 8 boxes and Task 9 Step 7: the `night` matrix reruns everything, including n-lo 50 on build and agent.
+
+**Files:** `scripts/run_gates.sh` (stages `chrome2`, `night`, `nlo50`, `opt`, `opt2`), `eval/night_matrix.txt` (79 configurations), `eval/run.sh` (`SCX_EVAL_DATE`, `PROBE_ARGS`, `RUN_BASE`, `PROBE_CGROUP`, six extra CSV columns), `eval/fg_probe.c` (self-measured lateness and stretch), `eval/baselines.sh` (`idle` = SCHED_IDLE), `eval/workloads/stress_1x.sh`, `stress_05x.sh`.
+
+- [x] **Step 1: harness built; checked by `bash -n`, `--dry-run` of every argument set, a stubbed simulation of the night loop, and `make test`. Not yet run as root.**
+- [ ] **Step 2 (GATE, user, at the keyboard, screen on): `sudo scripts/run_gates.sh chrome2 guard` (~20 min). Paste the guard stats lines into the gates log.**
+- [ ] **Step 3 (GATE, user, unattended, machine otherwise idle, no Claude session working): `sudo ROUNDS=8 MAX_HOURS=8 scripts/run_gates.sh night`. Output: `eval/results/<date>-night.csv`, `<date>-night-env.csv`, `<date>-frames.csv`, `docs/progress/<date>-gates.log`.**
+- [ ] **Step 4: check the night data before using it: failed-run count in the log, rows per configuration, temperature and frequency drift across rounds in the env file, bpftrace `p95` against the probe's own `late_p95`. Report medians with min and max per configuration, not means of percentiles alone.**
+- [ ] **Step 5: literature report. Four note files are in `research_notes/Scheduler evaluation methodology review/` (two were still being written when this step was added; confirm all four exist). Run the deep-research report-writer step to produce `reports/Scheduler evaluation methodology review.md`, then give the user the verdict on the evaluation.**
+- [ ] **Step 6: rewrite the evaluation in `report/report.tex` from the night data: the separate-cgroup EEVDF baseline (`cg` tags) and SCHED_IDLE next to nice 19, the load sweep, the frame-like probe as the perception-facing result, the tuned defaults, the guard paragraph at the `\todo` (line 452). State every loss. `grep -c '\\todo{' report/report.tex` must reach 0. Make n-lo 50 and the chosen budget the shipped defaults only if the night data supports it.**
+- [ ] **Step 7: `make -C report`, read-through, commit.**
+
+Known threats the report must name: probe and workload share one cgroup unless tagged `cg` (this desktop has the cpu controller on per app scope, so stock EEVDF isolates a foreground app in another window); wake-to-run latency in microseconds is below perception (frame budget 16.7 ms), so the frame probe and Chrome frames carry the user-facing claim; audio showed 0 xruns under every scheduler; governor is `powersave`.
 
 ---
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# eval/baselines.sh start|stop SCHED   (SCHED: eevdf | nice19 | bpfland | percept)
+# eval/baselines.sh start|stop SCHED   (SCHED: eevdf | nice19 | idle | bpfland | percept)
 # Env: PROBE_PID (percept marks it), WORK_PIDS (nice19 renices them),
 #      SCX_PERCEPT_ARGS (extra args), SCHED_LOG (scheduler stdout).
 set -u
@@ -13,8 +13,8 @@ BPFLAND="${BPFLAND:-$ROOT/third_party/scx/target/release/scx_bpfland}"
 
 case "$ACTION:$SCHED" in
   start:eevdf) ;;
-  start:nice19)
-    # applied by run.sh once workload PIDs exist (see renice there)
+  start:nice19|start:idle)
+    # applied by run.sh once workload PIDs exist (see renice/chrt there)
     ;;
   start:bpfland)
     [ -x "$BPFLAND" ] || { echo "scx_bpfland not built: see eval/README.md" >&2; exit 1; }
@@ -30,7 +30,7 @@ case "$ACTION:$SCHED" in
     "$ROOT/build/scx_percept" "${args[@]}" > "${SCHED_LOG:-/dev/null}" 2>&1 &
     echo $! > "$PIDFILE"
     ;;
-  stop:eevdf|stop:nice19) ;;
+  stop:eevdf|stop:nice19|stop:idle) ;;
   stop:bpfland|stop:percept)
     # The run is only valid if our scheduler was still loaded at the end
     # (an scx_error abort mid-run falls back to EEVDF silently).
@@ -50,9 +50,9 @@ case "$ACTION:$SCHED" in
       rm -f "$PIDFILE"
     fi
     ;;
-  *) echo "usage: $0 start|stop eevdf|nice19|bpfland|percept" >&2; exit 2 ;;
+  *) echo "usage: $0 start|stop eevdf|nice19|idle|bpfland|percept" >&2; exit 2 ;;
 esac
-if [ "$ACTION" = start ] && [ "$SCHED" != eevdf ] && [ "$SCHED" != nice19 ]; then
+if [ "$ACTION" = start ] && [ "$SCHED" != eevdf ] && [ "$SCHED" != nice19 ] && [ "$SCHED" != idle ]; then
   for i in $(seq 30); do
     [ "$(cat /sys/kernel/sched_ext/state 2>/dev/null)" = enabled ] && exit 0
     kill -0 "$(cat "$PIDFILE")" 2>/dev/null || { echo "$SCHED exited early, see $SCHED_LOG" >&2; exit 1; }
