@@ -232,6 +232,15 @@ Supersedes the two open Task 8 boxes and Task 9 Step 7: the `night` matrix rerun
 - [ ] **Step 6: rewrite the evaluation in `report/report.tex` from the night data: the separate-cgroup EEVDF baseline (`cg` tags) and SCHED_IDLE next to nice 19, the load sweep, the frame-like probe as the perception-facing result, the tuned defaults, the guard paragraph at the `\todo` (line 452). State every loss. `grep -c '\\todo{' report/report.tex` must reach 0. Make n-lo 50 and the chosen budget the shipped defaults only if the night data supports it.**
 - [ ] **Step 7: `make -C report`, read-through, commit.**
 
+**Night run finished 2026-12-11 09:13** (10 rounds, 783 rows, 7 failed, 32 to 53 C, no thermal throttling): `eval/results/2026-12-11-night.csv`, `-night-env.csv`, log `docs/progress/2026-12-11-gates.log`. First look only (medians of 10 runs, us; Step 4 is still owed in full):
+- stress: EEVDF with the probe in its own cgroup (`cg`) gets p95 3, p99 31 at 100% background throughput. percept n-lo 50 budget 90 gets p99 31 at 95% (14144 against 14952 bogo-ops/s); budget 50 gets 67%. nice 19 p99 1182, SCHED_IDLE p99 838. So on steady CPU hogs stock cgroup isolation matches percept for free.
+- agent_loop: percept wins clearly. p99 34 against 2041 (`cg`), 1482 (nice 19), 220 (SCHED_IDLE), 3290 (EEVDF). Throughput cost depends on budget: 464 bursts at defaults, 1400 at budget 50, 1898 at budget 90, against 2430 under EEVDF.
+- build_loop: tuned percept costs 3% throughput (84 against 87); its bpftrace p95 is 30 against 4, but the probe's own lateness is the same (94 against 91), so the difference is not visible to the task.
+- Frame probe (4 ms every 16.7 ms): percept wake latency is good but `stretch_p99` is 7.7 to 8.1 ms against 2.2 to 2.6 ms for nice 19, SCHED_IDLE and `cg`. The perceptible task is being preempted or throttled during its burst (suspect: 1 ms perceptible slice or the CPU-bound guard). This is a loss and must be reported or fixed and re-measured (`--slice-percept-us`, `--guard-slices` with the frame probe were not in the matrix).
+- Defaults (n-lo 20) flapped less than on Dec 10 (25 transitions, p99 40 us, against 92 and 1.9 ms). Not explained.
+- All 7 failures are `percept stress nlo50-b10` with `fg_n=0` (bpftrace saw no probe wakeups); rounds 3, 9, 10 succeeded. Not investigated.
+- Still to run at the keyboard: `sudo scripts/run_gates.sh chrome2 guard`.
+
 Known threats the report must name: probe and workload share one cgroup unless tagged `cg` (this desktop has the cpu controller on per app scope, so stock EEVDF isolates a foreground app in another window); wake-to-run latency in microseconds is below perception (frame budget 16.7 ms), so the frame probe and Chrome frames carry the user-facing claim; audio showed 0 xruns under every scheduler; governor is `powersave`.
 
 ---
