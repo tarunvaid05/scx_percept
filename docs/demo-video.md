@@ -54,7 +54,7 @@ Slide 1, the policy:
         NORMAL  ------------------------------------------------>  PRESSURE
    one fair vruntime queue                               perceptible queue drained first
    perceptible: 4x weight, 1 ms slice                    perceptible wakeup preempts background
-   background: 10 ms slice                               background: 25% token-bucket budget
+   background: 10 ms slice                               background: 75% token-bucket budget
                 <------------------------------------------------   + 1 dispatch per 50 ms floor
             p95 wait < 0.5 ms for N_lo windows (10 ms each)
 ```
@@ -135,28 +135,32 @@ a millisecond, wakes, and does a little work, like an interactive task. bpftrace
 records how long each wakeup waits before it runs. This first run is the same
 stress workload under the default scheduler, EEVDF, for thirty seconds.
 
-SAY (first row appears): Under EEVDF the 95th percentile wait is about 3.8
-milliseconds and the 99th about 6.
+SAY (first row appears): Under EEVDF the 95th percentile wait is about 3.5
+milliseconds and the 99th about 5.
 
 SAY (during the second run): Same workload, now with scx_percept loaded and the
 probe marked perceptible. You can see the state go to enabled again.
 
-SAY (second row appears): The 95th percentile is about 31 microseconds and the
-99th about 36. That is roughly a hundred times lower. The cost is in this
-column: background throughput drops to about thirty percent of EEVDF's.
+SAY (second row appears): The 95th percentile is about 9 microseconds and the
+99th about 33. That is more than a hundred times lower. The cost is in this
+column: background throughput drops to about 87 percent of EEVDF's.
 
 ### 3:50 to 4:30  What the evaluation showed (slide 2)
 
 DO: slide 2.
 
-SAY: Over five runs per configuration the result holds on the saturated
-workload and on a workload of short process bursts. The lower plot is the
-scheduler's own state log. With the original exit setting it flipped between
-states about a hundred times in thirty seconds, and that flapping caused the
-latency tail. Lengthening the exit hysteresis fixed it. The report also covers
-where this design does not help: plain nice 19 gets a similar 95th percentile
-for almost no throughput cost, an unsaturated build gets slower, and Chrome's
-frame times did not change.
+SAY: Over ten runs per configuration, taken overnight, the result holds on the
+saturated workload and on a workload of short process bursts. The lower plot is
+the scheduler's own state log. With the original exit setting it flipped
+between states up to a hundred times in thirty seconds, and that flapping
+caused the latency tail. Lengthening the exit hysteresis fixed it. The report
+also covers where this design does not help. On steady load, stock EEVDF with
+the foreground in its own cgroup, which a systemd desktop already gives each
+application, reaches the same latency for free. The clear win is on bursts of
+short processes: 33 microseconds at the 99th percentile against 220 for
+SCHED_IDLE, for about a quarter of the background's throughput. An unsaturated
+build gains nothing, a task that works four milliseconds per frame gets its
+bursts stretched to almost eight, and Chrome's frame times did not change.
 
 ### 4:30 to 4:40  Clean exit
 
@@ -192,10 +196,10 @@ Every item the proposal promised, and where the video or report accounts for it.
 | Metric: background cost (bogo-ops, loop iterations) | done | 2:20 live | Table 1 |
 | Metric: Jain's index among background trees | done | not shown | Fairness |
 | Baseline: EEVDF | done | 2:20 live | Table 1 |
-| Baseline: nice 19 | done (stress only) | 3:50 mention | Table 1 |
+| Baseline: nice 19, SCHED_IDLE, separate cgroup | done (all workloads, ten runs) | 3:50 mention | Table 1 |
 | Baseline: `scx_bpfland` | not measured (needs clang 19) | not shown | Setup, Limitations |
 | Sweeps: T_hi, budget, N_lo | done (plus T_lo) | 3:50 mention | Sweeps |
-| State-transition log | done | 3:50 slide 2 | Figure 4 |
+| State-transition log | done | 3:50 slide 2 | Figure 1 |
 | Ablation without INFRA list | done | not shown | Audio |
 | Five runs per configuration, with spread | done | 3:50 | Evaluation |
 | Expected: large p95/p99 reduction versus EEVDF | confirmed on saturated workloads | 2:20 | Table 1 |

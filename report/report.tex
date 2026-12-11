@@ -184,8 +184,8 @@ single I/O wait does not hand the boost back to a compiler. Children
 copy the parent's flag and exhausted streak at fork. This helps busy
 parents and thread pools; it does little for \texttt{make}, whose
 driver sits in \texttt{wait4} and so is rarely flagged when it forks
-\texttt{cc1}. How quickly a fresh \texttt{cc1} gets flagged is measured
-discussed in Section~\ref{sec:guard}.
+\texttt{cc1}. How quickly a fresh \texttt{cc1} gets flagged was
+not measured (Section~\ref{sec:guard}).
 
 \paragraph{Observability.} Every state change is pushed into a 256-entry
 ring in BPF memory and printed by the daemon as a timestamped
@@ -290,7 +290,7 @@ timeline are from earlier runs and say so.
 \subsection{Latency versus baselines}
 \label{sec:latency}
 
-\begin{table}[h]
+\begin{table}[t]
   \centering
   \small
   \setlength{\tabcolsep}{3pt}
@@ -344,7 +344,9 @@ at all. Its worst run is less tight (248\,$\mu$s against 32), and that
 is the whole of scx\_percept's advantage on this workload. On a
 desktop that already separates applications into scopes, steady CPU
 load in another window is a problem the stock kernel has solved, and
-scx\_percept adds nothing there. \texttt{nice 19} and
+scx\_percept adds nothing there. scx\_percept itself ignores cgroups:
+with the probe in its own cgroup and a budget of 50\% it gives the same
+35\,$\mu$s and the same throughput as with the probe in the shared one. \texttt{nice 19} and
 \texttt{SCHED\_IDLE} are weaker than either: both fix the p95, but the
 p99 stays near 1\,ms.
 
@@ -664,7 +666,11 @@ when focus moves. Cgroup \texttt{cpu.weight} can shrink the share of a
 background group, but it is static, applies whether or not the
 foreground is starving, and still needs an agent that sorts processes
 into groups as focus and audio change. Neither sees the foreground on its
-own.
+own. systemd does part of the sorting already, since it gives each
+application its own scope, and Section~\ref{sec:latency} shows that
+this is enough against steady load in another window. It does not
+separate a foreground task from background work started in the same
+scope, and it did not hold against bursts of short processes.
 
 %-------------------------------------------------------------------------------
 \section{Conclusion}
