@@ -109,11 +109,13 @@ def plot_timeline(logdir, outdir):
     if not logs:
         return None
     fig, axes = plt.subplots(len(logs), 1, figsize=(8, 1.2 * len(logs) + 0.8), sharex=True, squeeze=False)
-    for ax, path in zip(axes[:, 0], logs):
-        tr = load_transitions(path)
+    trs = [load_transitions(path) for path in logs]
+    # One shared end time: a run with a single early transition stays in that
+    # state for the rest of the run, so its line must span the full axis.
+    end = max([t for tr in trs for t, _ in tr] + [1.0]) * 1.05
+    for ax, path, tr in zip(axes[:, 0], logs, trs):
         xs = [0.0] + [t for t, _ in tr]
         ys = [0] + [s for _, s in tr]
-        end = max(xs[-1] * 1.05, 1.0)
         ax.step(xs + [end], ys + [ys[-1]], where="post")
         ax.set_ylim(-0.2, 1.2)
         ax.set_yticks([0, 1])

@@ -195,13 +195,14 @@ static void test_guard_inherit_copies_flag(void)
 
 ### Task 8 (GATE, user): runs that need root
 
-- [ ] `sudo scripts/load_once.sh 30` and read `trace_pipe` `scx_percept guard` lines (identify idle-desktop flagged tasks; also proves the Task 1/2 BPF changes load).
-- [ ] `sudo env RUNS=5 eval/sweep.sh n-lo 20 50 100`; `sudo env RUNS=5 eval/sweep.sh t-lo-us 250 500 1000`; `sudo env RUNS=5 eval/sweep.sh budget-pct 10 25 50`.
-- [ ] Baselines: `sudo eval/run.sh nice19 eval/workloads/stress.sh 5`, `sudo eval/run.sh bpfland eval/workloads/stress.sh 5`.
-- [ ] Realistic workloads x5 per scheduler: `build_loop.sh`, `agent_loop.sh`, `fair.sh`, with music playing from an unfocused player.
-- [ ] `sudo env SCX_PERCEPT_ARGS=--no-infra-list eval/run.sh percept eval/workloads/stress.sh 5` with `TAG=ablation`.
-- [ ] `sudo eval/run_chrome.sh eevdf 3; sudo eval/run_chrome.sh percept 3`.
+- [x] `sudo scripts/load_once.sh 30` and read `trace_pipe` `scx_percept guard` lines (identify idle-desktop flagged tasks; also proves the Task 1/2 BPF changes load).
+- [x] `sudo env RUNS=5 eval/sweep.sh n-lo 20 50 100`; `sudo env RUNS=5 eval/sweep.sh t-lo-us 250 500 1000`; `sudo env RUNS=5 eval/sweep.sh budget-pct 10 25 50`.
+- [x] Baselines: `sudo eval/run.sh nice19 eval/workloads/stress.sh 5`, `sudo eval/run.sh bpfland eval/workloads/stress.sh 5`. (2026-12-10: nice19 done; bpfland not built, dropped from report.)
+- [x] Realistic workloads x5 per scheduler: `build_loop.sh`, `agent_loop.sh`, `fair.sh`, with music playing from an unfocused player.
+- [x] `sudo env SCX_PERCEPT_ARGS=--no-infra-list eval/run.sh percept eval/workloads/stress.sh 5` with `TAG=ablation`.
+- [x] `sudo eval/run_chrome.sh eevdf 3; sudo eval/run_chrome.sh percept 3`.
 - [ ] Guard check: focused terminal `make -j12` vs unfocused, `guard_flagged` in the stats line.
+- [ ] Rerun percept with `--n-lo 50` on stress, build_loop, agent_loop (TAG=nlo50) and replace the percept rows in the report table.
 
 ---
 
