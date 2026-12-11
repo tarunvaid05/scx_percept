@@ -187,14 +187,15 @@ cleanup_stray() {
   [ "$(cat /sys/kernel/sched_ext/state)" = disabled ]
 }
 
-# epoch,round,sched,workload,tag,probe,temp_c,freq_mhz,load1 -- one line before each run
+# epoch,round,sched,workload,tag,probe,temp_c,freq_mhz,load1,pkg_throttle_count -- one line before each run
+# (pkg_throttle_count is cumulative: a rise between two lines means the run in between was throttled)
 env_line() {
   local t="" f z
   for z in /sys/class/thermal/thermal_zone*; do
     [ "$(cat "$z/type" 2>/dev/null)" = x86_pkg_temp ] && t=$(( $(cat "$z/temp") / 1000 ))
   done
   f=$(awk '{ s += $1; n++ } END { if (n) printf "%d", s / n / 1000 }' /sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq 2>/dev/null)
-  echo "$(date +%s),$1,$2,$3,$4,$5,$t,$f,$(cut -d' ' -f1 /proc/loadavg)"
+  echo "$(date +%s),$1,$2,$3,$4,$5,$t,$f,$(cut -d' ' -f1 /proc/loadavg),$(cat /sys/devices/system/cpu/cpu0/thermal_throttle/package_throttle_count 2>/dev/null)"
 }
 
 stage_night() {
@@ -203,7 +204,7 @@ stage_night() {
   local matrix="$ROOT/eval/night_matrix.txt" out envf t0 r rs dur=0 ok=0 fail=0 n line sched w tag probe args pcg
   out="$ROOT/eval/results/$label.csv"; envf="$ROOT/eval/results/$label-env.csv"
   n=$(grep -v '^#' "$matrix" | grep -c '|')
-  [ -f "$envf" ] || echo "epoch,round,sched,workload,tag,probe,temp_c,freq_mhz,load1" > "$envf"
+  [ -f "$envf" ] || echo "epoch,round,sched,workload,tag,probe,temp_c,freq_mhz,load1,pkg_throttle_count" > "$envf"
   say "== night: $n configurations x up to $rounds rounds, budget ${MAX_HOURS:-8} h, results $out"
   say "autogroup=$(cat /proc/sys/kernel/sched_autogroup_enabled 2>/dev/null) cgroup=$(sed -n 's/^0:://p' /proc/self/cgroup)"
   say "governor=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null) kernel=$(uname -r) cpus=$(nproc)"
