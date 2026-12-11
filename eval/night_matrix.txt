@@ -30,7 +30,8 @@ idle|build_loop|||
 idle|agent_loop|||
 idle|fair|||
 
-# percept: shipped defaults (n-lo 20, budget 25) on every workload
+# percept with no arguments on every workload. On 2026-12-11 that was n-lo 20, budget 25;
+# the shipped defaults have since changed to n-lo 50, budget 75.
 percept|stress|||
 percept|stress_1x|||
 percept|stress_05x|||

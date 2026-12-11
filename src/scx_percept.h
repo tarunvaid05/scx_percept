@@ -61,9 +61,9 @@ struct percept_stats {
 #define DEF_T_HI_NS			2000000ULL	/* 2 ms */
 #define DEF_T_LO_NS			500000ULL	/* 0.5 ms */
 #define DEF_N_HI			3U
-#define DEF_N_LO			20U
+#define DEF_N_LO			50U
 #define DEF_WINDOW_NS			10000000ULL	/* 10 ms */
-#define DEF_BUDGET_PCT			25U
+#define DEF_BUDGET_PCT			75U
 #define DEF_FLOOR_NS			50000000ULL	/* 50 ms */
 #define DEF_STALE_NS			5000000000ULL	/* 5 s */
 #define DEF_GUARD_SLICES		8U

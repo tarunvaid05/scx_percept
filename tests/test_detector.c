@@ -82,7 +82,7 @@ static void test_exit_after_n_lo(void)
 {
 	struct detector_state d = { .state = STATE_PRESSURE };
 
-	for (int w = 1; w <= 19; w++) {
+	for (__u32 w = 1; w < cfg.n_lo; w++) {
 		fill(&d, 100, US(100));
 		CHECK(detector_tick(&d, &cfg) == STATE_PRESSURE);
 	}
@@ -94,7 +94,7 @@ static void test_lo_streak_resets_on_mid_wait(void)
 {
 	struct detector_state d = { .state = STATE_PRESSURE };
 
-	for (int w = 1; w <= 19; w++) {
+	for (__u32 w = 1; w < cfg.n_lo; w++) {
 		fill(&d, 100, US(100));
 		detector_tick(&d, &cfg);
 	}
@@ -119,7 +119,7 @@ static void test_no_samples_decays_to_normal(void)
 {
 	struct detector_state d = { .state = STATE_PRESSURE };
 
-	for (int w = 1; w <= 19; w++)
+	for (__u32 w = 1; w < cfg.n_lo; w++)
 		CHECK(detector_tick(&d, &cfg) == STATE_PRESSURE);
 	CHECK(detector_tick(&d, &cfg) == STATE_NORMAL);	/* Review Focus 1 */
 }

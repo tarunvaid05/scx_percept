@@ -1,0 +1,34 @@
+# eval/frame_matrix.txt -- follow-up to the 2026-12-11 night run (same format as night_matrix.txt).
+# Question: the frame-like probe (4 ms of work every 16.7 ms) had stretch_p99 of 7.7 ms under
+# percept against 2.2 to 2.6 ms under nice 19, SCHED_IDLE and a separate cgroup. Is that the 1 ms
+# perceptible slice (a 4 ms burst is requeued three times), and does a longer slice remove it?
+#   sudo NIGHT_MATRIX=eval/frame_matrix.txt NIGHT_LABEL=<date>-frame ROUNDS=3 MAX_HOURS=1 \
+#        scripts/run_gates.sh night          (22 configurations, about 40 min)
+
+# References, repeated so the comparison is within one run
+eevdf|stress|frame|4000 12667|
+eevdf|stress|cg-frame|4000 12667|
+nice19|stress|frame|4000 12667|
+idle|stress|frame|4000 12667|
+eevdf|agent_loop|cg-frame|4000 12667|
+nice19|agent_loop|frame|4000 12667|
+idle|agent_loop|frame|4000 12667|
+# percept, perceptible slice 1 ms (night configuration), 2, 4 and 8 ms
+percept|stress|frame-nlo50-b50|4000 12667|--n-lo 50 --budget-pct 50
+percept|stress|frame-nlo50-b50-sp2000|4000 12667|--n-lo 50 --budget-pct 50 --slice-percept-us 2000
+percept|stress|frame-nlo50-b50-sp4000|4000 12667|--n-lo 50 --budget-pct 50 --slice-percept-us 4000
+percept|stress|frame-nlo50-b50-sp8000|4000 12667|--n-lo 50 --budget-pct 50 --slice-percept-us 8000
+percept|agent_loop|frame-nlo50-b50|4000 12667|--n-lo 50 --budget-pct 50
+percept|agent_loop|frame-nlo50-b50-sp2000|4000 12667|--n-lo 50 --budget-pct 50 --slice-percept-us 2000
+percept|agent_loop|frame-nlo50-b50-sp4000|4000 12667|--n-lo 50 --budget-pct 50 --slice-percept-us 4000
+percept|agent_loop|frame-nlo50-b50-sp8000|4000 12667|--n-lo 50 --budget-pct 50 --slice-percept-us 8000
+# Budget 90 with the frame probe (budget 90 was only run with the 1 kHz probe)
+percept|stress|frame-nlo50-b90|4000 12667|--n-lo 50 --budget-pct 90
+percept|stress|frame-nlo50-b90-sp8000|4000 12667|--n-lo 50 --budget-pct 90 --slice-percept-us 8000
+percept|agent_loop|frame-nlo50-b90-sp8000|4000 12667|--n-lo 50 --budget-pct 90 --slice-percept-us 8000
+# Does the longer slice cost the 1 kHz probe anything?
+percept|stress|nlo50-b50-sp8000||--n-lo 50 --budget-pct 50 --slice-percept-us 8000
+percept|agent_loop|nlo50-b50-sp8000||--n-lo 50 --budget-pct 50 --slice-percept-us 8000
+# Budget 90 on the workloads the night matrix left out
+percept|build_loop|nlo50-b90||--n-lo 50 --budget-pct 90
+percept|fair|nlo50-b90||--n-lo 50 --budget-pct 90

@@ -33,7 +33,8 @@
 #             run is logged and skipped; stray processes are cleaned up. Results:
 #             eval/results/<NIGHT_LABEL>.csv (default <date>-night), machine
 #             state per run in <NIGHT_LABEL>-env.csv.       ~50 min per round
-# Env: RUNS (default 5), DURATION (30), ROUNDS, MAX_HOURS, NIGHT_LABEL, CHROME_RUNS
+# Env: RUNS (default 5), DURATION (30), ROUNDS, MAX_HOURS, NIGHT_LABEL, CHROME_RUNS,
+#      NIGHT_MATRIX (matrix file for `night`; default eval/night_matrix.txt)
 # The script holds a systemd sleep/idle inhibitor while it runs.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -201,7 +202,7 @@ env_line() {
 stage_night() {
   need_disabled
   local rounds="${ROUNDS:-8}" max_s=$(( ${MAX_HOURS:-8} * 3600 )) label="${NIGHT_LABEL:-$SCX_EVAL_DATE-night}"
-  local matrix="$ROOT/eval/night_matrix.txt" out envf t0 r rs dur=0 ok=0 fail=0 n line sched w tag probe args pcg
+  local matrix="${NIGHT_MATRIX:-$ROOT/eval/night_matrix.txt}" out envf t0 r rs dur=0 ok=0 fail=0 n line sched w tag probe args pcg
   out="$ROOT/eval/results/$label.csv"; envf="$ROOT/eval/results/$label-env.csv"
   n=$(grep -v '^#' "$matrix" | grep -c '|')
   [ -f "$envf" ] || echo "epoch,round,sched,workload,tag,probe,temp_c,freq_mhz,load1,pkg_throttle_count" > "$envf"
