@@ -160,7 +160,9 @@ application, reaches the same latency for free. The clear win is on bursts of
 short processes: 33 microseconds at the 99th percentile against 220 for
 SCHED_IDLE, for about a quarter of the background's throughput. An unsaturated
 build gains nothing, a task that works four milliseconds per frame gets its
-bursts stretched to almost eight, and Chrome's frame times did not change.
+bursts stretched to almost eight, and Chrome's long frames
+halve, from 0.66 to 0.31 percent, a small gain since EEVDF already holds 60
+frames per second.
 
 ### 4:30 to 4:40  Clean exit
 

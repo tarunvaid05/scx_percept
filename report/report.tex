@@ -285,8 +285,9 @@ that the terminal driving the workload does not become
 \textsc{Perceptible}. When the run was made the scheduler's defaults
 were $N_{lo}=20$ and a budget of 25\%; rows labelled ``old defaults''
 use them, and all other scx\_percept rows use $N_{lo}=50$ with the
-budget shown. The $T_{hi}$ sweep, the Chrome result and the state
-timeline are from earlier runs and say so.
+budget shown. The $T_{hi}$ sweep and the state timeline are from earlier runs and
+the Chrome and slice follow-up runs from later the same day; each says
+so.
 
 \subsection{Latency versus baselines}
 \label{sec:latency}
@@ -578,15 +579,24 @@ the floor do not favour one background tree over another.
 A Chrome window runs a \texttt{requestAnimationFrame} animation
 under the stress workload, and frame intervals are read over the
 DevTools protocol; Chrome's process tree is marked
-\textsc{Perceptible}. These are three runs per scheduler from
-December~10 at $N_{lo}=20$ and were not repeated overnight. The p50 is
-16.7\,ms under both schedulers. The p95 is 18.3\,ms under EEVDF and
-19.6\,ms under scx\_percept, the p99 32.9 and 32.5\,ms, and the frames
-longer than 33\,ms number 12, 14 and 22 of about 1770 under EEVDF and
-29, 22 and 15 under scx\_percept. There is no improvement. EEVDF
-already holds Chrome at 60 frames per second against 24 CPU workers,
-which is what the separate-cgroup rows above would predict, since
-Chrome and the stress workload are in different scopes.
+\textsc{Perceptible}. Chrome and the workload are in different
+scopes, so this is the separate-cgroup case. Six interleaved rounds
+on the evening of December~11 gave about 10700 frames per scheduler.
+The p50 is 16.7\,ms everywhere. Under EEVDF the median p95 is 17.4\,ms
+and the p99 22.0\,ms (runs from 20.2 to 32.5), and 0.66\% of all frames
+are longer than 33\,ms. Under scx\_percept at the new defaults the p95
+is 16.9\,ms, the p99 18.5\,ms (18.3 to 18.7), and 0.31\% of frames are
+long; with a budget of 50\% the numbers are 16.9, 18.7 and 0.37\%.
+\texttt{nice 19} is close to EEVDF (p99 21.0\,ms, 0.56\%) and
+\texttt{SCHED\_IDLE} is worse than it (p95 19.1\,ms, p99 33.7\,ms,
+1.05\%). So scx\_percept halves the share of long frames and tightens
+the p99 by 3.5\,ms, and its two settings are the only ones whose worst run
+stays under 19\,ms. The effect is small in absolute terms, since EEVDF
+already holds Chrome near 60 frames per second against 24 CPU workers,
+and background throughput was not recorded in these runs. Three runs
+on December~10 at the old defaults had shown no difference (p99 32.9
+against 32.5\,ms), which I put down to the flapping at $N_{lo}=20$,
+though I did not test that.
 
 \subsection{Audio}
 Spotify played from an unfocused window during the December~10 runs,
@@ -652,8 +662,7 @@ the focus path is exercised only by the load test. The new defaults
 were chosen from this data and not confirmed on a fresh run, and a
 budget of 75\% was not run with the frame-like probe, the fairness
 workload or the lower load levels. The slice follow-up is three rounds. The frame-like probe reports
-percentiles and not missed deadlines. The Chrome result is three runs
-at the old defaults, the audio result is zero against a baseline of
+percentiles and not missed deadlines. The Chrome result is six runs with no throughput measurement, the audio result is zero against a baseline of
 zero, and the guard was not tested on a focused build. The agent
 workload is one synthetic loop, and nothing here shows that real coding
 agents load a machine the same way.
@@ -692,9 +701,10 @@ measured pressure. The overnight evaluation narrowed what it can claim.
 Against bursts of short processes it holds the foreground wake-to-run
 p99 at 33\,$\mu$s where the best stock mechanism, \texttt{SCHED\_IDLE},
 gives 220\,$\mu$s, and it costs the background 22 to 28\% of its
-throughput to do so. Against steady CPU load it is no better than
+throughput to do so. Against steady CPU load it is no better on wake-to-run latency than
 EEVDF with the foreground in its own cgroup, which a systemd desktop
-provides without being asked. On an unsaturated machine it costs a
+provides without being asked, though Chrome's share of frames longer
+than 33\,ms falls from 0.66 to 0.31\%. On an unsaturated machine it costs a
 little and gains nothing, and at its default 1\,ms slice it stretches a
 frame-like task's bursts three times more than \texttt{nice 19} does,
 which an 8\,ms slice fixes in a three-round follow-up. What the stock mechanisms

@@ -1841,3 +1841,104 @@ percept,agent_loop,3,3.1,30.8,37.1,1695,1434,1,0,,frame-nlo50-b50,4000/12667,200
 [13:30:57] round 3 done in 12 min; rows so far: 66
 [13:30:57] night finished: ok=66 failed=0, 38 min; /home/tarunvaid05/dev/school/cse506/eval/results/2026-12-11-frame.csv
 [13:30:57] done; results in eval/results/, log /home/tarunvaid05/dev/school/cse506/docs/progress/2026-12-11-gates.log
+[17:10:43] == build (as tarunvaid05)
+[17:10:43] == chrome2: 6 interleaved rounds of eevdf, nice19, idle, percept, percept n-lo 50 budget 50
+chrome pid 59721 (tree marked perceptible under percept)
+== chrome eevdf run 1/1
+eevdf-run1: n=1785 p50=16.70 p95=17.40 p99=21.00 long=9
+chrome pid 61019 (tree marked perceptible under percept)
+== chrome nice19 run 1/1
+nice19-run1: n=1789 p50=16.70 p95=17.40 p99=20.72 long=7
+chrome pid 62461 (tree marked perceptible under percept)
+== chrome idle run 1/1
+idle-run1: n=1770 p50=16.60 p95=19.20 p99=34.10 long=23
+chrome pid 63818 (tree marked perceptible under percept)
+== chrome percept run 1/1
+percept-run1: n=1794 p50=16.70 p95=16.80 p99=18.41 long=3
+chrome pid 65757 (tree marked perceptible under percept)
+== chrome percept run 1/1
+percept-nlo50-b50-run1: n=1789 p50=16.70 p95=16.90 p99=18.61 long=6
+[17:13:52] chrome2 round 1/6 done
+chrome pid 67503 (tree marked perceptible under percept)
+== chrome eevdf run 1/1
+eevdf-run1: n=1789 p50=16.70 p95=17.30 p99=20.15 long=10
+chrome pid 69144 (tree marked perceptible under percept)
+== chrome nice19 run 1/1
+nice19-run1: n=1791 p50=16.70 p95=17.60 p99=21.11 long=7
+chrome pid 70572 (tree marked perceptible under percept)
+== chrome idle run 1/1
+idle-run1: n=1771 p50=16.70 p95=19.00 p99=34.30 long=24
+chrome pid 72006 (tree marked perceptible under percept)
+== chrome percept run 1/1
+percept-run1: n=1788 p50=16.70 p95=16.90 p99=18.74 long=7
+chrome pid 73594 (tree marked perceptible under percept)
+== chrome percept run 1/1
+percept-nlo50-b50-run1: n=1790 p50=16.70 p95=16.90 p99=18.71 long=7
+[17:17:01] chrome2 round 2/6 done
+chrome pid 75252 (tree marked perceptible under percept)
+== chrome eevdf run 1/1
+eevdf-run1: n=1782 p50=16.70 p95=17.10 p99=21.02 long=12
+rm: cannot remove '/tmp/scx-chrome.h9aYVR/profile/Default': Directory not empty
+chrome pid 76548 (tree marked perceptible under percept)
+== chrome nice19 run 1/1
+nice19-run1: n=1787 p50=16.70 p95=17.57 p99=20.61 long=13
+chrome pid 78011 (tree marked perceptible under percept)
+== chrome idle run 1/1
+idle-run1: n=1779 p50=16.70 p95=19.10 p99=33.37 long=18
+chrome pid 79351 (tree marked perceptible under percept)
+== chrome percept run 1/1
+percept-run1: n=1788 p50=16.70 p95=16.90 p99=18.60 long=7
+chrome pid 80995 (tree marked perceptible under percept)
+== chrome percept run 1/1
+percept-nlo50-b50-run1: n=1787 p50=16.70 p95=16.97 p99=18.61 long=7
+[17:20:09] chrome2 round 3/6 done
+chrome pid 82568 (tree marked perceptible under percept)
+== chrome eevdf run 1/1
+eevdf-run1: n=1779 p50=16.70 p95=17.40 p99=31.01 long=12
+chrome pid 83924 (tree marked perceptible under percept)
+== chrome nice19 run 1/1
+nice19-run1: n=1789 p50=16.70 p95=17.60 p99=20.90 long=10
+chrome pid 85270 (tree marked perceptible under percept)
+== chrome idle run 1/1
+idle-run1: n=1783 p50=16.70 p95=19.00 p99=24.60 long=10
+chrome pid 86666 (tree marked perceptible under percept)
+== chrome percept run 1/1
+percept-run1: n=1793 p50=16.70 p95=16.90 p99=18.31 long=4
+chrome pid 88227 (tree marked perceptible under percept)
+== chrome percept run 1/1
+percept-nlo50-b50-run1: n=1787 p50=16.70 p95=17.00 p99=18.87 long=9
+[17:23:18] chrome2 round 4/6 done
+chrome pid 89877 (tree marked perceptible under percept)
+== chrome eevdf run 1/1
+eevdf-run1: n=1780 p50=16.70 p95=17.40 p99=32.52 long=16
+chrome pid 91129 (tree marked perceptible under percept)
+== chrome nice19 run 1/1
+nice19-run1: n=1781 p50=16.70 p95=18.00 p99=29.10 long=11
+chrome pid 93322 (tree marked perceptible under percept)
+== chrome idle run 1/1
+idle-run1: n=1780 p50=16.70 p95=19.00 p99=31.91 long=14
+chrome pid 94666 (tree marked perceptible under percept)
+== chrome percept run 1/1
+percept-run1: n=1792 p50=16.70 p95=16.90 p99=18.50 long=5
+chrome pid 96294 (tree marked perceptible under percept)
+== chrome percept run 1/1
+percept-nlo50-b50-run1: n=1791 p50=16.70 p95=16.90 p99=18.61 long=2
+[17:26:27] chrome2 round 5/6 done
+chrome pid 98008 (tree marked perceptible under percept)
+== chrome eevdf run 1/1
+eevdf-run1: n=1782 p50=16.70 p95=17.30 p99=22.99 long=12
+chrome pid 99248 (tree marked perceptible under percept)
+== chrome nice19 run 1/1
+nice19-run1: n=1785 p50=16.70 p95=17.60 p99=21.22 long=12
+chrome pid 100717 (tree marked perceptible under percept)
+== chrome idle run 1/1
+idle-run1: n=1767 p50=16.60 p95=19.37 p99=34.00 long=23
+chrome pid 102044 (tree marked perceptible under percept)
+== chrome percept run 1/1
+percept-run1: n=1792 p50=16.70 p95=16.90 p99=18.40 long=7
+chrome pid 103666 (tree marked perceptible under percept)
+== chrome percept run 1/1
+percept-nlo50-b50-run1: n=1785 p50=16.70 p95=16.90 p99=18.90 long=9
+[17:29:35] chrome2 round 6/6 done
+[17:29:35] frames: /home/tarunvaid05/dev/school/cse506/eval/results/2026-12-11-frames.csv
+[17:29:35] done; results in eval/results/, log /home/tarunvaid05/dev/school/cse506/docs/progress/2026-12-11-gates.log
