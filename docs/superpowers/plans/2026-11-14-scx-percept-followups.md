@@ -245,6 +245,8 @@ Supersedes the two open Task 8 boxes and Task 9 Step 7: the `night` matrix rerun
 - Step 2: `sudo scripts/run_gates.sh chrome2 guard`. The report now says the guard was not evaluated on a focused build; replace that paragraph in `report/report.tex` (section "CPU-bound guard") if this is run.
 - Frame stretch follow-up (new): `sudo NIGHT_MATRIX=eval/frame_matrix.txt NIGHT_LABEL=$(date +%F)-frame ROUNDS=3 MAX_HOURS=1 scripts/run_gates.sh night` (22 configurations, about 40 min), then `python3 eval/night_summary.py eval/results/<label>.csv eval/results/<label>-env.csv`. Tests whether a 2, 4 or 8 ms perceptible slice removes the 7.7 ms stretch, and runs budget 90 on build and fair.
 
+**Frame follow-up run 2026-12-11 13:30** (66 ok, 0 failed, `eval/results/2026-12-11-frame.csv`): hypothesis confirmed. p99 stretch on stress at budget 50 is 7.7 / 7.0 / 0.8 / 0.0 ms for perceptible slices of 1 / 2 / 4 / 8 ms; agent 6.8 / 6.1 / 0.0 / 0.0. 8 ms slice costs nothing on the 1 kHz probe and raises throughput. Report updated. Open decision: make `--slice-percept-us 8000` the default. Not done because `guard_slices` and the floor grant are defined in slices (8 x 8 ms = 64 ms of CPU before a flag; floor grant becomes 8 ms per 50 ms); needs the guard gate and a rerun first. Step 2 (`chrome2 guard`) still open.
+
 Known threats the report must name: probe and workload share one cgroup unless tagged `cg` (this desktop has the cpu controller on per app scope, so stock EEVDF isolates a foreground app in another window); wake-to-run latency in microseconds is below perception (frame budget 16.7 ms), so the frame probe and Chrome frames carry the user-facing claim; audio showed 0 xruns under every scheduler; governor is `powersave`.
 
 ---

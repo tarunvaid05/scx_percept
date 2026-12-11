@@ -87,7 +87,8 @@ cgroup 2.0\,ms, at a cost of 22 to 28\% of the background's throughput.
 Against steady CPU load, EEVDF with the foreground in its own cgroup
 reaches the same 31\,$\mu$s for free, an unsaturated build gains
 nothing, and a frame-like foreground task has its 4\,ms bursts
-stretched to 7.7\,ms, three times worse than under \texttt{nice 19}.
+stretched to 7.7\,ms, three times worse than under \texttt{nice 19}, at the default 1\,ms
+slice; a follow-up run shows that an 8\,ms slice removes the stretch.
 \end{abstract}
 
 %-------------------------------------------------------------------------------
@@ -477,21 +478,30 @@ deadline, but with 5\,ms to spare where the stock mechanisms leave 10.
 This is a loss, and it is on the measurement closest to the claim the
 project set out to make.
 
-I think the cause is the 1\,ms slice for \textsc{Perceptible} tasks. A
-4\,ms burst uses up its slice three times, and each time the probe
-goes back through the queue; the preemption kick that gets a
-perceptible task onto a CPU fires on wakeup and not on this path. The
-stretch does not change between budgets of 25 and 50\%, which fits a
-cause on the perceptible side, and the guard is not involved, because
-it needs eight exhausted slices in a row and the probe sleeps after
-four. I have not confirmed this. The night matrix varied the
-perceptible slice only with the 1\,kHz probe, which never uses a whole
-slice. A follow-up matrix that runs the frame-like probe with slices
-of 2, 4 and 8\,ms is in the repository
-(\texttt{eval/frame\_matrix.txt}) and has not been run. The probe also
-printed percentiles and not every period, so I cannot give the share
-of periods that missed 16.7\,ms, which is the number this section
-should end on.
+The cause is the 1\,ms slice for \textsc{Perceptible} tasks. A 4\,ms
+burst uses up its slice three times, and each time the probe goes back
+through the queue; the preemption kick that gets a perceptible task
+onto a CPU fires on wakeup and not on this path. A follow-up run on the
+afternoon of December~11 (22 configurations, three rounds, same method)
+varied the slice with the frame-like probe. On stress at a budget of
+50\% the p99 stretch is 7.7\,ms with a 1\,ms slice, 7.0 with 2\,ms,
+0.8 with 4\,ms and zero in all three runs with 8\,ms; on the agent
+workload it is 6.8, 6.1, 0.0 and 0.0\,ms. The baselines repeated in the
+same run gave 2.4 to 2.6\,ms on stress and 0.8 to 1.4 on agent, as
+overnight. With an 8\,ms slice scx\_percept therefore has both the
+lowest lateness and the lowest stretch of any configuration measured,
+and nothing else gets worse: the 1\,kHz probe's p99 stays at
+33\,$\mu$s and background throughput rises (79\% of EEVDF's on stress
+against 67\%, at a budget of 50\%). With a budget of 90\% and an 8\,ms
+slice the frame-like probe has zero stretch at 95\% of EEVDF's
+throughput on stress and 81\% on agent. I have not made 8\,ms the
+default. The guard counts exhausted slices and the progress floor
+grants one perceptible slice, so both change meaning with the slice
+length, and neither was measured again. Three rounds is also a small
+sample: the 1\,ms reference row on stress had a wake-to-run p99 of
+1.0\,ms in two of its three runs, which the ten overnight runs did not
+show. The probe prints percentiles and not every period, so I still
+cannot give the share of periods that missed 16.7\,ms.
 
 \subsection{Parameters}
 \label{sec:sweeps}
@@ -641,7 +651,7 @@ inferred ones. The focus signal was switched off during measurement, so
 the focus path is exercised only by the load test. The new defaults
 were chosen from this data and not confirmed on a fresh run, and a
 budget of 75\% was not run with the frame-like probe, the fairness
-workload or the lower load levels. The frame-like probe reports
+workload or the lower load levels. The slice follow-up is three rounds. The frame-like probe reports
 percentiles and not missed deadlines. The Chrome result is three runs
 at the old defaults, the audio result is zero against a baseline of
 zero, and the guard was not tested on a focused build. The agent
@@ -685,15 +695,16 @@ gives 220\,$\mu$s, and it costs the background 22 to 28\% of its
 throughput to do so. Against steady CPU load it is no better than
 EEVDF with the foreground in its own cgroup, which a systemd desktop
 provides without being asked. On an unsaturated machine it costs a
-little and gains nothing, and it stretches a frame-like task's bursts
-three times more than \texttt{nice 19} does. What the stock mechanisms
+little and gains nothing, and at its default 1\,ms slice it stretches a
+frame-like task's bursts three times more than \texttt{nice 19} does,
+which an 8\,ms slice fixes in a three-round follow-up. What the stock mechanisms
 do not do is decide which processes are background; the evaluation
 scripts did that by hand for every baseline, and that classification
 is the part of scx\_percept I would keep. The evaluation also changed
 two defaults: the 200\,ms exit hysteresis flapped and is now 500\,ms,
 and the 25\% budget gave away throughput for no latency and is now
-75\%. The next steps are to run the frame-like probe with a longer
-perceptible slice and fix the stretch, record missed deadlines and not
+75\%. The next steps are to make the 8\,ms perceptible slice that removes the stretch the default
+once the guard and the floor are re-measured with it, record missed deadlines and not
 percentiles, measure \texttt{scx\_bpfland} and \texttt{scx\_lavd}, find
 the fixed 30\,$\mu$s on the wakeup path, and test the guard on a
 focused build.
