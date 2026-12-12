@@ -5,6 +5,7 @@
 \usepackage{xcolor}
 \usepackage{filecontents}
 \raggedbottom
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
 
 
 \begin{filecontents}{\jobname.bib}
@@ -74,21 +75,20 @@ even though every task is making progress. \textbf{scx\_percept} is a
 \texttt{sched\_ext} scheduler that classifies tasks as
 \textsc{Perceptible} or \textsc{Background} from explicit perception
 signals (focused window, active audio streams, session infrastructure)
-and intervenes only when the foreground is measurably starving. In the
-\textsc{Normal} state it is a near-fair vruntime scheduler with a weight
-boost; when the p95 runqueue wait of perceptible tasks crosses a
-threshold it enters \textsc{Pressure}, where perceptible tasks get a
-strict queue, preemption, and background work is held to a token-bucket
-budget with a progress floor. An overnight evaluation of 79 configurations, ten runs each, finds one
-workload where this beats what EEVDF already offers: against bursts of
-short processes the foreground wake-to-run p99 is 33\,$\mu$s, where
-\texttt{SCHED\_IDLE} on the background gives 220\,$\mu$s and a separate
-cgroup 2.0\,ms, at a cost of 22 to 28\% of the background's throughput.
-Against steady CPU load, EEVDF with the foreground in its own cgroup
-reaches the same 31\,$\mu$s for free, an unsaturated build gains
-nothing, and a frame-like foreground task has its 4\,ms bursts
-stretched to 7.7\,ms, three times worse than under \texttt{nice 19}, at the default 1\,ms
-slice; a follow-up run shows that an 8\,ms slice removes the stretch.
+and intervenes only when the foreground is measurably starving. It is a
+near-fair vruntime scheduler until the p95 runqueue wait of perceptible
+tasks crosses a threshold; then perceptible tasks get a strict queue and
+preemption, and background work is held to a token-bucket budget with a
+progress floor. An overnight evaluation of 79 configurations, ten runs
+each, finds one workload where this beats what EEVDF already offers:
+against bursts of short processes the foreground wake-to-run p99 is
+33\,$\mu$s, where \texttt{SCHED\_IDLE} on the background gives
+220\,$\mu$s and a separate cgroup 2.0\,ms, at a cost of 22 to 28\% of
+the background's throughput. Against steady CPU load, EEVDF with the
+foreground in its own cgroup reaches the same 31\,$\mu$s for free, an
+unsaturated build gains nothing, and a frame-like foreground task has
+its 4\,ms bursts stretched to 7.7\,ms at the default 1\,ms slice, which
+an 8\,ms slice removes in a follow-up run.
 \end{abstract}
 
 %-------------------------------------------------------------------------------
@@ -96,8 +96,7 @@ slice; a follow-up run shows that an 8\,ms slice removes the stretch.
 %-------------------------------------------------------------------------------
 
 A developer desktop runs two kinds of work at once: what the user is
-looking at or listening to, and everything else. On my machine (Intel
-i5-10400, six cores and twelve threads) the second kind keeps growing:
+looking at or listening to, and everything else. On my machine the second kind keeps growing:
 AI coding agents such as Claude Code fork compilers, test runners and
 shell tools in bursts, and Chrome holds 20 to 30 tabs of which one is
 visible. When these overlap, the visible tab, the terminal or the music
@@ -112,23 +111,37 @@ the focused terminal from one in a hidden terminal. The question in this
 report is whether explicit perception signals from userspace do better,
 and what they cost the background.
 
-\texttt{sched\_ext}~\cite{schedext} fits this problem for three reasons.
-The policy is a BPF program loaded at run time, so it can be changed and
-re-measured without rebuilding or rebooting the kernel. BPF maps give a
-userspace daemon, which is the only place the focus and audio signals
-exist, a cheap way to hand classifications to the scheduling path. And a
-mistake is survivable: if the scheduler errors out, stalls a runnable
-task past the watchdog timeout or its loader exits, the kernel puts
-every task back on EEVDF.
+\texttt{sched\_ext}~\cite{schedext} fits this problem. The policy is a
+BPF program loaded at run time, BPF maps give the userspace daemon that
+holds the focus and audio signals a cheap way to hand classifications
+to the scheduling path, and if the scheduler errors out or stalls a
+task past the watchdog timeout the kernel puts every task back on
+EEVDF.
 
 Contributions: (1) a two-state policy that is fair until the foreground
 is observably starving and strict only then; (2) a classification built
-from desktop perception signals with fork inheritance and a CPU-bound
-guard that closes the inheritance loophole; (3) an evaluation on a real
-desktop against EEVDF with \texttt{nice 19}, \texttt{SCHED\_IDLE} and a
-separate cgroup, which shows where the design wins, where stock
-mechanisms match it, and two defaults that had to change. Section~\ref{sec:limits} states what the design
-does not do.
+from desktop perception signals, with fork inheritance and a CPU-bound
+guard; (3) an evaluation on a real desktop against EEVDF with
+\texttt{nice 19}, \texttt{SCHED\_IDLE} and a separate cgroup.
+
+%-------------------------------------------------------------------------------
+\section{Background and Related Work}
+%-------------------------------------------------------------------------------
+
+EEVDF divides CPU time by weight, first between cgroups and then between
+the tasks inside one. \texttt{scx\_bpfland}~\cite{bpfland} and
+\texttt{scx\_lavd}~\cite{lavd} infer interactivity from behaviour
+(voluntary context switches, latency criticality through wake chains);
+scx\_percept instead takes the desktop's own notion of what is being
+perceived and only becomes strict under measured pressure.
+In mainline, cgroup \texttt{cpu.weight} can shrink the share of a
+background group, but it is static and needs an agent that sorts
+processes into groups as focus and audio change. systemd does part of
+the sorting already, since it gives each application its own scope, and
+Section~\ref{sec:latency} shows that this is enough against steady load
+in another window. It does not separate a foreground task from
+background work started in the same scope, and it did not hold against
+bursts of short processes.
 
 %-------------------------------------------------------------------------------
 \section{Design}
@@ -159,8 +172,7 @@ $N_{hi}=3$ consecutive windows with p95 $\geq T_{hi}$ the scheduler
 enters \textsc{Pressure}; after $N_{lo}$ windows with p95 $< T_{lo}$ it
 leaves. The defaults are $T_{hi}=2$\,ms, $T_{lo}=0.5$\,ms and
 $N_{lo}=50$ windows (500\,ms). $N_{lo}$ was 20 until the evaluation
-showed that it flaps (Section~\ref{sec:sweeps}); results below say
-which value they used.
+showed that it flaps (Section~\ref{sec:sweeps}).
 
 \paragraph{Pressure state.} \textsc{Perceptible} tasks move to their own
 queue, drained before the shared one; a perceptible wakeup preempts a
@@ -169,7 +181,7 @@ dispatch pays for its slice from a token bucket refilled at
 \texttt{budget\_pct} (default 75\%, originally 25\%) of total CPU capacity every 10\,ms,
 with unused slice time refunded in \texttt{ops.stopping}; a per-task
 progress floor grants one unpaid 1\,ms dispatch per 50\,ms so nothing
-starves. The window timer kicks idle CPUs while budgeted work waits.
+starves.
 
 \paragraph{CPU-bound guard.} Inheritance has a loophole: \texttt{make
 -j12} in the focused terminal would make twelve compilers
@@ -178,62 +190,33 @@ slices (measured as time on CPU, since the kernel zeroes the slice on
 preemption) is flagged CPU-bound: it keeps class membership and the
 budget exemption but loses the boost, the strict queue and preemption,
 and its waits no longer feed the detector. The flag clears only after
-four voluntary sleeps; preemptions neither count nor reset, and
-exhausted slices in between do not reset the count, so a bursty
-interactive task that sleeps once per frame still clears while a
-single I/O wait does not hand the boost back to a compiler. Children
-copy the parent's flag and exhausted streak at fork. This helps busy
-parents and thread pools; it does little for \texttt{make}, whose
-driver sits in \texttt{wait4} and so is rarely flagged when it forks
-\texttt{cc1}. How quickly a fresh \texttt{cc1} gets flagged was
-not measured (Section~\ref{sec:guard}).
-
-\paragraph{Observability.} Every state change is pushed into a 256-entry
-ring in BPF memory and printed by the daemon as a timestamped
-\texttt{transition} line; Figure~\ref{fig:timeline} is drawn from these.
+four voluntary sleeps, so a bursty interactive task that sleeps once per
+frame still clears while a single I/O wait does not hand the boost back
+to a compiler. Children copy the parent's flag and exhausted streak at
+fork, which does little for \texttt{make}, whose driver sits in
+\texttt{wait4} and so is rarely flagged when it forks \texttt{cc1}.
 
 %-------------------------------------------------------------------------------
 \section{Implementation}
 %-------------------------------------------------------------------------------
 
-About 2000 lines of C. The BPF scheduler (\texttt{scx\_percept.bpf.c})
-is 605 lines and the loader and daemon main loop 345. The policy
-arithmetic lives in 340 lines of header-only units
-(\texttt{detector.h}, \texttt{budget.h}, \texttt{guard.h},
-\texttt{translog.h}, \texttt{cfgcheck.h}) that compile both into the BPF
-object and into plain C, so they can be unit-tested natively. The
-remaining 690 lines are the shared header and the userspace signal code:
-focus and PipeWire polling, the \texttt{/proc} tree walk, the PID set and
-the class-map writer. Nine native C test suites (900 lines) cover the
-policy units and the signal parsers; three Python suites cover the
-evaluation scripts. The build uses the \texttt{vmlinux.h} shipped with
-\texttt{scx}~\cite{scx} and a pinned static \texttt{libbpf}, because
-Ubuntu~24.04's 1.3 is older than the skeletons \texttt{bpftool} emits.
+About 2000 lines of C, of which the BPF scheduler
+(\texttt{scx\_percept.bpf.c}) is 605. The policy arithmetic lives in 340
+lines of header-only units that compile both into the BPF object and into
+plain C, so they can be unit-tested natively; nine native C test suites
+cover them and the signal parsers. The build uses the \texttt{vmlinux.h}
+shipped with \texttt{scx}~\cite{scx} and a pinned static \texttt{libbpf}.
 
-\paragraph{Verifier and runtime constraints.} The verifier accepted
-every program on the first load of the full policy, but four places in
-the code have their shape because of what BPF and \texttt{sched\_ext}
-allow. (1) The \textsc{Pressure} dispatch path walks the shared queue
-with a DSQ iterator and stops after eight candidates, which bounds the
-work done per dispatch; the cost is stated in
-Section~\ref{sec:limits}. (2) Before moving a task to the local queue of
-the dispatching CPU the code checks the task's affinity mask and
-migration-disabled state. The verifier does not require this; the
-\texttt{sched\_ext} core does, and ejects a scheduler that dispatches a
-task to a CPU it may not run on. (3) \texttt{ops.init\_task} runs inside
-\texttt{copy\_process} before the child's \texttt{real\_parent} is set,
-so the parent whose class and guard state the child inherits is
-\texttt{current}, looked up through task storage. (4) The scheduler sets
-\texttt{SCX\_OPS\_ENQ\_LAST}, so a CPU about to idle asks before keeping
-its last task; background work under \textsc{Pressure} is refused and
-waits for the budget, and the window timer kicks idle CPUs so it is
-picked up once tokens or the floor allow.
-
-\paragraph{Test-first.} Each policy unit was written against a failing
-unit test; a whole-branch review before the first load found four
-critical bugs (an affinity check that would have aborted the scheduler on
-entering \textsc{Pressure}, two budget bypasses, a wrong PID filter in
-the latency probe), all fixed before loading.
+Three places in the code have their shape because of what BPF and
+\texttt{sched\_ext} allow. The \textsc{Pressure} dispatch path walks
+the shared queue with a DSQ iterator and stops after eight candidates,
+which bounds the work done per dispatch. Before moving a task to the
+local queue of the dispatching CPU the code checks its affinity mask
+and migration-disabled state, since the \texttt{sched\_ext} core ejects
+a scheduler that dispatches a task to a CPU it may not run on. And
+\texttt{ops.init\_task} runs before the child's \texttt{real\_parent}
+is set, so the parent whose class and guard state the child inherits is
+\texttt{current}.
 
 %-------------------------------------------------------------------------------
 \section{Evaluation}
@@ -245,49 +228,38 @@ Six-core, twelve-thread desktop, Ubuntu~24.04, kernel
 \texttt{7.0.0-43-generic}, GNOME~46 on Wayland, PipeWire, Chrome~155,
 \texttt{powersave} governor. The foreground probe is a process marked
 \textsc{Perceptible} by PID that sleeps, wakes and spins for a fixed
-time. Its default shape is 100\,$\mu$s of work every 1\,ms. A second,
-frame-like shape does 4\,ms of work every 16.7\,ms, which is closer to
-what a compositor or a renderer does. Two things are measured for the
-probe. \texttt{bpftrace} gives the wake-to-run latency
-(\texttt{sched\_wakeup} to \texttt{sched\_switch}), and the probe
-itself records how late each wakeup was against its timer and how much
-longer than requested each burst of work took, which I call lateness
-and stretch. Stretch is the time the probe spent preempted or waiting
-in the middle of a burst.
+time: by default 100\,$\mu$s of work every 1\,ms, and in a second,
+frame-like shape 4\,ms every 16.7\,ms. \texttt{bpftrace} gives the probe's
+wake-to-run latency (\texttt{sched\_wakeup} to \texttt{sched\_switch}),
+and the probe itself records how late each wakeup was against its timer
+and how much longer than requested each burst of work took, which I
+call lateness and stretch. Stretch is the time the probe spent
+preempted or waiting in the middle of a burst.
 
-Background workloads: \texttt{stress-ng} with 24, 12 and 6 CPU workers
-(twice, once and half the thread count); a parallel build loop; an
-agent-like loop that forks short processes in bursts; four independent
-\texttt{stress-ng} trees for fairness. Baselines are EEVDF, EEVDF with
-the background at \texttt{nice 19}, EEVDF with the background in
-\texttt{SCHED\_IDLE}, and EEVDF with the probe in a cgroup of its own.
-The last one matters because of how this desktop is set up. systemd
-puts every application and terminal in its own scope with the cpu
-controller on, so a foreground application in one window is already in
-a different group from a build in another, and EEVDF divides CPU
-between the groups before it divides it between tasks. In every other
-configuration the probe and the workload share one cgroup, which is
-the case of a foreground task and a build started from the same
-terminal. \texttt{scx\_bpfland}~\cite{bpfland} was planned as a
-baseline but needs clang~19 to build and was not measured.
+Background workloads: \texttt{stress-ng} with 24, 12 and 6 CPU workers;
+a parallel build loop; an agent-like loop that forks short processes in
+bursts; four independent \texttt{stress-ng} trees for fairness.
+Baselines are EEVDF, EEVDF with the background at \texttt{nice 19} or
+in \texttt{SCHED\_IDLE}, and EEVDF with the probe in a cgroup of its
+own. The last one matters because systemd puts every application and
+terminal in its own scope with the cpu controller on, so a foreground
+application in one window is already in a different group from a build
+in another. In every other configuration the probe and the workload
+share one cgroup, which is the case of a foreground task and a build
+started from the same terminal.
 
 The numbers come from one unattended run on the night of December~11:
-79 configurations, each run once for 30\,s per round in a fresh random
-order, for ten rounds over 7.7 hours. Tables give the median of the
-ten runs and, where it matters, the smallest and largest run. Package
-temperature stayed between 32 and 53\,$^\circ$C with no drift across
-rounds, and the thermal throttle counter did not move. One
+79 configurations, each run for 30\,s per round in a fresh random
+order, for ten rounds over 7.7 hours. Tables give the median of the ten
+runs. Package temperature stayed between 32 and 53\,$^\circ$C with no
+drift across rounds, and the thermal throttle counter did not move. One
 configuration (budget 10\%) failed in seven of ten rounds because
-\texttt{bpftrace} recorded no probe wakeups; I did not find out why
-and leave it out. \texttt{bpftrace} overhead is in every number. The
-focus signal is disabled during measurement (\texttt{-{}-no-focus}) so
-that the terminal driving the workload does not become
-\textsc{Perceptible}. When the run was made the scheduler's defaults
-were $N_{lo}=20$ and a budget of 25\%; rows labelled ``old defaults''
-use them, and all other scx\_percept rows use $N_{lo}=50$ with the
-budget shown. The $T_{hi}$ sweep and the state timeline are from earlier runs and
-the Chrome and slice follow-up runs from later the same day; each says
-so.
+\texttt{bpftrace} recorded no probe wakeups; I did not find out why and
+leave it out. The focus signal is disabled during measurement
+(\texttt{-{}-no-focus}) so that the terminal driving the workload does
+not become \textsc{Perceptible}. When the run was made the defaults
+were $N_{lo}=20$ and a budget of 25\% (``old defaults'' below); the
+scx\_percept rows in the tables use $N_{lo}=50$ with the budget shown.
 
 \subsection{Latency versus baselines}
 \label{sec:latency}
@@ -304,7 +276,6 @@ so.
     stress & nice 19          & 2.9  & 1182 & 1748 & 100 \\
     stress & SCHED\_IDLE      & 40   & 838  & 941  & 98 \\
     stress & own cgroup       & 2.7  & 31   & 248  & 100 \\
-    stress & percept, old defaults & 31 & 40 & 322 & 38 \\
     stress & percept, budget 50 & 31  & 35   & 35   & 67 \\
     stress & percept, budget 75 & 8.8 & 33   & 33   & 87 \\
     stress & percept, budget 90 & 6.6 & 31   & 32   & 95 \\
@@ -313,7 +284,6 @@ so.
     agent  & nice 19          & 705  & 1482 & 1653 & 97 \\
     agent  & SCHED\_IDLE      & 67   & 220  & 388  & 94 \\
     agent  & own cgroup       & 844  & 2041 & 2240 & 100 \\
-    agent  & percept, old defaults & 29 & 34 & 36 & 19 \\
     agent  & percept, budget 50 & 29  & 34   & 34   & 58 \\
     agent  & percept, budget 75 & 29  & 33   & 33   & 72 \\
     agent  & percept, budget 90 & 29  & 32   & 32   & 78 \\
@@ -322,15 +292,13 @@ so.
     build  & nice 19          & 4.6  & 8.6  & 12   & 99 \\
     build  & SCHED\_IDLE      & 4.7  & 11   & 16   & 99 \\
     build  & own cgroup       & 4.6  & 8.6  & 11   & 101 \\
-    build  & percept, old defaults & 30 & 35 & 36 & 79 \\
     build  & percept, budget 50 & 29  & 33   & 34   & 97 \\
     build  & percept, budget 75 & 29  & 33   & 34   & 97 \\
     \bottomrule
   \end{tabular}
   \caption{Wake-to-run latency of the 1\,kHz probe ($\mu$s, median of
     ten runs; ``p99 max'' is the worst run's p99) and background
-    throughput as a percentage of EEVDF's median (14952 bogo-ops/s for
-    stress, 2430 bursts for agent, 87 iterations for build). ``Own
+    throughput as a percentage of EEVDF's median. ``Own
     cgroup'' is EEVDF with the probe in a separate cgroup.}
   \label{tab:latency}
 \end{table}
@@ -338,17 +306,13 @@ so.
 \paragraph{Steady CPU hogs.} With 24 CPU workers on 12 threads and the
 probe in the same cgroup, EEVDF makes the probe wait 3.5\,ms at p95
 and 4.9\,ms at p99. scx\_percept with a budget of 90\% brings the p99
-to 31\,$\mu$s and keeps 95\% of the background throughput. That would
-be a strong result if the probe had to share a cgroup with the hogs.
+to 31\,$\mu$s and keeps 95\% of the background throughput.
 When it has its own cgroup, stock EEVDF gives a median p99 of
 31\,$\mu$s as well, with a p95 of 2.7\,$\mu$s and no throughput loss
 at all. Its worst run is less tight (248\,$\mu$s against 32), and that
 is the whole of scx\_percept's advantage on this workload. On a
-desktop that already separates applications into scopes, steady CPU
-load in another window is a problem the stock kernel has solved, and
-scx\_percept adds nothing there. scx\_percept itself ignores cgroups:
-with the probe in its own cgroup and a budget of 50\% it gives the same
-35\,$\mu$s and the same throughput as with the probe in the shared one. \texttt{nice 19} and
+desktop that already separates applications into scopes, scx\_percept
+adds nothing against steady CPU load in another window. \texttt{nice 19} and
 \texttt{SCHED\_IDLE} are weaker than either: both fix the p95, but the
 p99 stays near 1\,ms.
 
@@ -357,16 +321,12 @@ bursts, and here the stock mechanisms do not hold. With the probe in
 its own cgroup EEVDF still has a p99 of 2.0\,ms, \texttt{nice 19}
 1.5\,ms, and \texttt{SCHED\_IDLE}, the best of the three, 220\,$\mu$s
 with a worst run of 388. scx\_percept's p99 is 32 to 34\,$\mu$s at
-every budget, and the ten runs differ by under 3\,$\mu$s. This is the
+every budget. This is the
 one workload where scx\_percept is clearly better than everything
 EEVDF offers, by a factor of six over \texttt{SCHED\_IDLE} and sixty
 over a separate cgroup. It pays for that in bursts completed: 78\% of
 EEVDF's at a budget of 90\%, 72\% at 75\%, 58\% at 50\%, and 19\% at
-the old defaults, where \texttt{SCHED\_IDLE} keeps 94\%. Shortening
-the background slice under pressure from 20 to 5\,ms at a budget of
-50\% recovers throughput to 77\% with the same latency, so some of the
-loss comes from long slices handed to processes that exit early, and
-there is probably more to recover.
+the old defaults, where \texttt{SCHED\_IDLE} keeps 94\%.
 
 \paragraph{Unsaturated build.} The build loop does not saturate the
 machine, so there is nothing to fix, and every EEVDF variant has a p99
@@ -376,56 +336,22 @@ cost is 3\% (84 iterations against 87); at the old defaults it was
 21\%. Raising $T_{hi}$ to 4 or 8\,ms or removing the weight boost
 changes neither number.
 
-\paragraph{The fixed wakeup cost.} Across every workload
-scx\_percept's p95 sits near 30\,$\mu$s in almost every
-configuration, where EEVDF on an idle CPU takes 3 to 5\,$\mu$s. The probe's own measurement puts that in
-proportion. Its lateness has a floor of 60 to 90\,$\mu$s under every
-scheduler, which is timer slack and idle-state exit. On the build the
-probe's p95 lateness is 94\,$\mu$s under scx\_percept and 91 under
-EEVDF, so the task itself cannot see the difference; on stress it is
-90 against 63 for the separate cgroup, so there it can. I still have
-not isolated the cause. The p95 falls to 7 to 9\,$\mu$s at budgets of
-75 and 90\% on stress, though not on the agent workload, which suggests it has to do with CPUs that the
-budget leaves idle and that must be woken for the probe.
+\paragraph{The fixed wakeup cost.} scx\_percept's p95 sits near
+30\,$\mu$s in almost every configuration, where EEVDF on an idle CPU
+takes 3 to 5\,$\mu$s. I have not isolated the cause. The probe cannot
+see it on the build, where its own p95 lateness is 94\,$\mu$s under
+scx\_percept and 91 under EEVDF, most of it timer slack and idle-state
+exit.
 
-\paragraph{Load levels.} Table~\ref{tab:load} repeats the stress
-comparison at half and at full load. At 12 workers EEVDF in a shared
-cgroup already has a p99 of 2.3\,ms, and the ranking is the same as at
-24: the separate cgroup and scx\_percept both reach about 35\,$\mu$s,
-the first for free and the second for a third of the throughput at a
-budget of 50\%. At 6 workers half the CPUs are idle and EEVDF's p99 is
-5\,$\mu$s. scx\_percept still enters \textsc{Pressure} once and stays
-there for the rest of the run, which costs 10\% of the throughput and
-raises the p99 to 34\,$\mu$s. The scheduler was meant to stay out of
-the way when the foreground is healthy, and at half load it does not.
-
-\begin{table}[h]
-  \centering
-  \small
-  \setlength{\tabcolsep}{4pt}
-  \begin{tabular}{llrrr}
-    \toprule
-    Workers & Scheduler & p95 & p99 & bg \% \\
-    \midrule
-    6  & EEVDF              & 2.8 & 5.2  & 100 \\
-    6  & nice 19            & 2.8 & 5.0  & 100 \\
-    6  & SCHED\_IDLE        & 3.3 & 8.3  & 97 \\
-    6  & percept, old defaults & 31 & 36 & 48 \\
-    6  & percept, budget 50 & 31  & 34   & 90 \\
-    \midrule
-    12 & EEVDF              & 863 & 2314 & 100 \\
-    12 & nice 19            & 2.3 & 447  & 100 \\
-    12 & SCHED\_IDLE        & 364 & 844  & 98 \\
-    12 & own cgroup         & 2.9 & 33   & 100 \\
-    12 & percept, old defaults & 32 & 42 & 36 \\
-    12 & percept, budget 50 & 31  & 36   & 64 \\
-    \bottomrule
-  \end{tabular}
-  \caption{The stress comparison at 6 and 12 CPU workers (24 is in
-    Table~\ref{tab:latency}). Latency in $\mu$s, median of ten runs;
-    throughput as a percentage of EEVDF's at the same load.}
-  \label{tab:load}
-\end{table}
+\paragraph{Load levels.} At 12 workers EEVDF in a shared cgroup already
+has a p99 of 2.3\,ms, and the ranking is the same as at 24: the separate
+cgroup and scx\_percept reach 33 and 36\,$\mu$s, the first for free and
+the second for a third of the throughput at a budget of 50\%. At 6
+workers half the CPUs are idle and EEVDF's p99 is 5\,$\mu$s.
+scx\_percept still enters \textsc{Pressure} once and stays there for
+the rest of the run, which costs 10\% of the throughput and raises the
+p99 to 34\,$\mu$s. The scheduler was meant to stay out of the way when
+the foreground is healthy, and at half load it does not.
 
 \subsection{A frame-like foreground task}
 \label{sec:frame}
@@ -433,9 +359,8 @@ the way when the foreground is healthy, and at half load it does not.
 Microseconds of wake-to-run latency are far below anything a person
 perceives. What a user sees is whether a frame's work finishes inside
 its 16.7\,ms period, so the frame-like probe is the result that speaks
-to the project's goal. It works for 4\,ms out of every 16.7, which
-leaves 12.7\,ms of slack to be late or stretched in before a deadline
-is missed (Table~\ref{tab:frame}).
+to the project's goal. It has 12.7\,ms of slack to be late or stretched
+in before a deadline is missed (Table~\ref{tab:frame}).
 
 \begin{table}[h]
   \centering
@@ -449,14 +374,12 @@ is missed (Table~\ref{tab:frame}).
     stress & nice 19          & 0.45 & 2.2  & 1.9 to 3.2 \\
     stress & SCHED\_IDLE      & 0.70 & 2.6  & 2.6 to 2.6 \\
     stress & own cgroup       & 0.31 & 2.4  & 2.3 to 2.5 \\
-    stress & percept, old defaults & 0.13 & 7.8 & 7.3 to 7.9 \\
     stress & percept, budget 50 & 0.11 & 7.7 & 7.3 to 7.9 \\
     \midrule
     agent  & EEVDF            & 3.19 & 3.4  & 3.0 to 4.3 \\
     agent  & nice 19          & 1.67 & 0.7  & 0.6 to 1.0 \\
     agent  & SCHED\_IDLE      & 0.27 & 1.0  & 0.8 to 1.2 \\
     agent  & own cgroup       & 1.62 & 1.2  & 1.2 to 1.5 \\
-    agent  & percept, old defaults & 0.13 & 8.1 & 7.8 to 8.3 \\
     agent  & percept, budget 50 & 0.11 & 6.7 & 6.2 to 7.0 \\
     \bottomrule
   \end{tabular}
@@ -471,69 +394,54 @@ scx\_percept wakes the probe on time, better than any baseline, and
 then fails to let it finish. Its bursts are stretched by 7 to 8\,ms at
 p99, three times what \texttt{nice 19}, \texttt{SCHED\_IDLE} and the
 separate cgroup allow on stress and five to twelve times on the agent
-workload. Only EEVDF with the probe and 24 hogs in one cgroup is
-worse, and that is the one configuration here whose stretch alone
-(12.3\,ms) nearly uses up the slack. At 7.7\,ms plus 0.1\,ms of
-lateness scx\_percept's 99th-percentile frame still meets its
-deadline, but with 5\,ms to spare where the stock mechanisms leave 10.
-This is a loss, and it is on the measurement closest to the claim the
-project set out to make.
+workload. Its 99th-percentile frame still meets the deadline, but with
+5\,ms to spare where the stock mechanisms leave 10. This is a loss, and
+it is on the measurement closest to the claim the project set out to
+make.
 
 The cause is the 1\,ms slice for \textsc{Perceptible} tasks. A 4\,ms
 burst uses up its slice three times, and each time the probe goes back
-through the queue; the preemption kick that gets a perceptible task
-onto a CPU fires on wakeup and not on this path. A follow-up run on the
-afternoon of December~11 (22 configurations, three rounds, same method)
-varied the slice with the frame-like probe. On stress at a budget of
-50\% the p99 stretch is 7.7\,ms with a 1\,ms slice, 7.0 with 2\,ms,
-0.8 with 4\,ms and zero in all three runs with 8\,ms; on the agent
-workload it is 6.8, 6.1, 0.0 and 0.0\,ms. The baselines repeated in the
-same run gave 2.4 to 2.6\,ms on stress and 0.8 to 1.4 on agent, as
-overnight. With an 8\,ms slice scx\_percept therefore has both the
-lowest lateness and the lowest stretch of any configuration measured,
-and nothing else gets worse: the 1\,kHz probe's p99 stays at
-33\,$\mu$s and background throughput rises (79\% of EEVDF's on stress
-against 67\%, at a budget of 50\%). With a budget of 90\% and an 8\,ms
-slice the frame-like probe has zero stretch at 95\% of EEVDF's
-throughput on stress and 81\% on agent. I have not made 8\,ms the
-default. The guard counts exhausted slices and the progress floor
-grants one perceptible slice, so both change meaning with the slice
-length, and neither was measured again. Three rounds is also a small
-sample: the 1\,ms reference row on stress had a wake-to-run p99 of
-1.0\,ms in two of its three runs, which the ten overnight runs did not
-show. The probe prints percentiles and not every period, so I still
-cannot give the share of periods that missed 16.7\,ms.
+through the queue; the preemption kick fires on wakeup and not on this
+path. A follow-up run on the afternoon of December~11 (three rounds) (22
+configurations, three rounds, same method) varied the slice. On stress
+at a budget of 50\% the p99 stretch is 7.7\,ms with a 1\,ms slice, 7.0
+with 2\,ms, 0.8 with 4\,ms and zero in all three runs with 8\,ms; on
+the agent workload it is 6.8, 6.1, 0.0 and 0.0\,ms. With an 8\,ms slice
+scx\_percept has both the lowest lateness and the lowest stretch of any
+configuration measured, the 1\,kHz probe's p99 stays at 33\,$\mu$s and
+background throughput rises (79\% of EEVDF's on stress against 67\%).
+I have not made 8\,ms the default. The guard counts exhausted slices
+and the progress floor grants one perceptible slice, so both change
+meaning with the slice length, and neither was measured again. Three
+rounds is also a small sample, and the probe prints percentiles and not
+every period, so I cannot give the share of periods that missed
+16.7\,ms.
 
 \subsection{Parameters}
 \label{sec:sweeps}
 
-\paragraph{Budget.} At $N_{lo}=50$ the budget behaves the way I first
-expected and with no visible cost to the foreground. On stress,
-budgets of 25, 50, 75 and 90\% give 37, 67, 87 and 95\% of EEVDF's
-throughput, while the p99 goes from 36 to 31\,$\mu$s. It improves
-slightly as the budget grows, because the strict queue and the
-preemption kick protect the probe and the budget does not. The
-December~10 sweep at $N_{lo}=20$ had shown no such curve, because
-there the budget changed how often the detector flapped. To choose a
-value I looked at the first five rounds only: 90\% was best on stress
-and agent, the two workloads it was run on, and 75\% was the largest
-budget run on all three. The last five rounds agree with the first five to within
-2\% on throughput and 1\,$\mu$s on p99 for both. The shipped defaults are now
-$N_{lo}=50$ and a budget of 75\%. A budget of 90\% looks better still
-but was not run on the build.
+\paragraph{Budget.} At $N_{lo}=50$, budgets of 25, 50, 75 and 90\% give
+37, 67, 87 and 95\% of EEVDF's throughput on stress, while the p99 goes
+from 36 to 31\,$\mu$s. It improves slightly as the budget grows, since
+the strict queue and the preemption kick protect the probe and the
+budget does not. To choose a value I looked at the first five rounds
+only: 90\% was best on stress and agent, the two workloads it was run
+on, and 75\% was the largest budget run on all three. The last five
+rounds agree with the first five to within 2\% on throughput and
+1\,$\mu$s on p99. The shipped defaults are now $N_{lo}=50$ and a budget
+of 75\%.
 
 \paragraph{Hysteresis ($N_{lo}$).} With $N_{lo}=50$ the scheduler
 enters \textsc{Pressure} once per run and stays, in every run of every
 workload in the tables above, and values of 30 and 100 give the same
 latency and throughput. At the old default
-of 20 it flaps: a median of 25 transitions per run on stress (17 to
-55), and one run in ten had a p99 of 322\,$\mu$s where the others were
+of 20 it flaps: a median of 25 transitions per run on stress, and one run in ten had a p99 of 322\,$\mu$s where the others were
 near 40. On December~10 the same configuration made about 100
 transitions per run with a p99 of 1.9\,ms
 (Figure~\ref{fig:timeline}), so the amount of flapping at $N_{lo}=20$
-changes from day to day and I cannot say what drives it. The cost of
-not flapping is that the scheduler stays in \textsc{Pressure} for as
-long as the load lasts, which is what hurts at half load above.
+changes from day to day and I cannot say what drives it. Not flapping
+means staying in \textsc{Pressure} for as long as the load lasts, which
+is what hurts at half load.
 
 \begin{figure}[h]
   \centering
@@ -546,198 +454,107 @@ long as the load lasts, which is what hurts at half load above.
 \end{figure}
 
 \paragraph{Everything else.} Fourteen one-parameter changes around
-$N_{lo}=50$, budget 50\% on stress left the p99 between 34 and
-36\,$\mu$s: $T_{hi}$ of 1 and 4\,ms, $N_{hi}$ of 1 and 10, a window of
-5 and 20\,ms, a perceptible slice of 0.5 and 2\,ms, a background slice
-of 5 and 40\,ms, a floor period of 20 and 100\,ms, and a weight boost
-of 1 and 8. The floor period moves throughput by 6\% either way (20\,ms
-gives more), and nothing else moves it by more than 5\%. One run of ten at
-$T_{hi}=4$\,ms had a p99 of 838\,$\mu$s. The weight
-boost has no measurable effect at 1 or at 8, so on these workloads the
-strict queue does the work and the boost could be removed. An earlier
-sweep of $T_{hi}$ on the build of November~13
-(Figure~\ref{fig:tradeoff}) had the same shape: a flat p95 and a 7\%
-change in throughput over an eightfold change in the threshold.
+$N_{lo}=50$, budget 50\% on stress ($T_{hi}$, $N_{hi}$, the window, both
+slices, the floor period and the weight boost, each at two values) left
+the p99 between 34 and 36\,$\mu$s. The floor period moves throughput by 6\% either way, and
+nothing else moves it by more than 5\%. The weight boost has no
+measurable effect at 1 or at 8, so on these workloads the strict queue
+does the work and the boost could be removed.
 
-\begin{figure}[h]
-  \centering
-  \includegraphics[width=\columnwidth]{figs/tradeoff_t-hi-us.png}
-  \caption{Foreground p95 versus background throughput across $T_{hi}$,
-    five runs per point, November~13 build at $N_{lo}=20$.}
-  \label{fig:tradeoff}
-\end{figure}
-
-\subsection{Fairness within background}
-Four independent \texttt{stress-ng} trees of equal size run as
-background. Jain's index~\cite{jain} over their throughputs has a
-median of 0.9993 under EEVDF (ten runs, 0.9982 to 0.9998), 0.9974
-under \texttt{nice 19}, 0.9999 under \texttt{SCHED\_IDLE} and 1.0000
-under scx\_percept in all twenty runs at both settings. The budget and
-the floor do not favour one background tree over another.
+\subsection{Fairness and audio}
+With four equal \texttt{stress-ng} trees as background, Jain's
+index~\cite{jain} over their throughputs has a median of 0.9993 under
+EEVDF (0.9982 to 0.9998 over ten runs) and is 1.0000 under scx\_percept
+in all twenty runs, so the budget and the floor do not favour one
+background tree over another. PipeWire recorded zero xruns for a
+Spotify stream in an unfocused window under every scheduler, EEVDF
+included, so there is nothing for scx\_percept to improve. Running
+without the INFRA allow-list (\texttt{-{}-no-infra-list}) changes
+neither latency nor throughput, so these measurements do not justify
+the allow-list.
 
 \subsection{Chrome frame time}
-A Chrome window runs a \texttt{requestAnimationFrame} animation
-under the stress workload, and frame intervals are read over the
-DevTools protocol; Chrome's process tree is marked
-\textsc{Perceptible}. Chrome and the workload are in different
-scopes, so this is the separate-cgroup case. Six interleaved rounds
-on the evening of December~11 gave about 10700 frames per scheduler.
-The p50 is 16.7\,ms everywhere. Under EEVDF the median p95 is 17.4\,ms
-and the p99 22.0\,ms (runs from 20.2 to 32.5), and 0.66\% of all frames
-are longer than 33\,ms. Under scx\_percept at the new defaults the p95
-is 16.9\,ms, the p99 18.5\,ms (18.3 to 18.7), and 0.31\% of frames are
-long; with a budget of 50\% the numbers are 16.9, 18.7 and 0.37\%.
+A Chrome window runs a \texttt{requestAnimationFrame} animation under
+the stress workload, and frame intervals are read over the DevTools
+protocol; Chrome's process tree is marked \textsc{Perceptible}. Chrome
+and the workload are in different scopes, so this is the separate-cgroup
+case. Six interleaved rounds on the evening of December~11 gave about
+10700 frames per scheduler. Under EEVDF
+the median p99 is 22.0\,ms (runs from 20.2 to 32.5) and 0.66\% of all
+frames are longer than 33\,ms. Under scx\_percept at the new defaults
+the p99 is 18.5\,ms (18.3 to 18.7) and 0.31\% of frames are long.
 \texttt{nice 19} is close to EEVDF (p99 21.0\,ms, 0.56\%) and
-\texttt{SCHED\_IDLE} is worse than it (p95 19.1\,ms, p99 33.7\,ms,
-1.05\%). So scx\_percept halves the share of long frames and tightens
-the p99 by 3.5\,ms, and its two settings are the only ones whose worst run
-stays under 19\,ms. The effect is small in absolute terms, since EEVDF
-already holds Chrome near 60 frames per second against 24 CPU workers,
-and background throughput was not recorded in these runs. Three runs
-on December~10 at the old defaults had shown no difference (p99 32.9
-against 32.5\,ms), which I put down to the flapping at $N_{lo}=20$,
-though I did not test that.
+\texttt{SCHED\_IDLE} is worse than it (p99 33.7\,ms, 1.05\%). So
+scx\_percept halves the share of long frames, but the effect is small
+in absolute terms, since EEVDF already holds Chrome near 60 frames per
+second against 24 CPU workers, and background throughput was not
+recorded in these runs.
 
-\subsection{Audio}
-Spotify played from an unfocused window during the December~10 runs,
-and the measurement script reads the PipeWire xrun counters before and after each
-measurement window. Every run recorded zero xruns under every
-scheduler and workload, and the overnight run recorded zero as well. I
-cannot claim more than that. The baseline is already zero under EEVDF,
-so there is nothing for scx\_percept to improve, and the script
-counts only streams that are running when it samples. Running without
-the INFRA allow-list (\texttt{-{}-no-infra-list}) changes nothing
-overnight either: p99 35\,$\mu$s and the same throughput as with it.
-The allow-list is therefore not justified by these measurements.
+
 
 \subsection{CPU-bound guard}
 \label{sec:guard}
-On an idle desktop the 30\,s load flags two
-always-\textsc{Perceptible} tasks as CPU-bound: \texttt{gnome-shell}
-(three to four flag events per load) and the kernel thread
-\texttt{kcompactd0}. Overnight the counter reached 19 to 39 flag
-events per run with a 1\,ms perceptible slice and 0 to 5 with a 2\,ms
-slice, on every workload, and I did not record which tasks were
-flagged.
-
 I tested the motivating case once, by hand, with the shipped defaults:
-the build workload (six parallel compiles of the project's sources in
-a loop) for 60\,s in the focused terminal window, then for 60\,s in an
-unfocused one with Chrome focused. The first attempt exposed a bug.
-Started with \texttt{sudo}, the scheduler could not reach the desktop
-session bus, so it never learned which window was focused and treated
-every process as background. The focus and audio queries now run as
-the desktop user. The measured runs were not affected, since they
-disable focus tracking and mark the probe by PID.
-
-With that fixed, the guard does reach the compilers: the kernel trace
-names \texttt{cc1} and \texttt{as} among the tasks flagged during the
-focused build and never otherwise. The trace is incomplete (836 events
-recorded, more than 1000 counted), so I can give no rate. The result
-is still a loss. The focused build completed 11 iterations in 60\,s
+the build workload for 60\,s in the focused terminal window, then for 60\,s in an
+unfocused one with Chrome focused. The guard does reach the compilers:
+the kernel trace names \texttt{cc1} and \texttt{as} among the tasks
+flagged during the focused build and never otherwise. The result is
+still a loss. The focused build completed 11 iterations in 60\,s
 against 132 when unfocused, twelve times slower, and the detector sat
 in \textsc{Pressure} for the whole of both phases. I did not find the
 cause, and I ran no probe beside the build, so nothing here shows that
-another perceptible task is protected from a focused build. The
-counter is also of little use on a live desktop. With Chrome focused
-it rose by 575 in 60\,s, and the trace attributes almost all of that
-to Chrome's own threads; with the scheduler's terminal focused, the
-\texttt{gdbus} and \texttt{pw-dump} processes it starts every 100\,ms
-are flagged too. This is one run of each phase.
+another perceptible task is protected from a focused build. With Chrome
+focused the flag counter rose by 575 in 60\,s, almost all of it
+Chrome's own threads, so it says little on a live desktop.
 
 %-------------------------------------------------------------------------------
-\section{Limitations}
+\section{Discussion and Limitations}
 \label{sec:limits}
 %-------------------------------------------------------------------------------
 
-\paragraph{Chrome tabs.} All of Chrome is one tree, so a heavy hidden tab
+\paragraph{Classification.} All of Chrome is one tree, so a heavy hidden tab
 is as \textsc{Perceptible} as the visible one. Mapping the visible tab to
-its renderer PID (via the DevTools protocol) was a stretch goal and was
-not done; the frame-time result therefore measures Chrome against other
-applications' background work, not against its own tabs.
-
-\paragraph{Signals are trusted.} Any process may open a PipeWire stream
-or sit in the focused window's tree. The guard bounds the boost a cheater
-gains but not its budget exemption. This is policy for a cooperative
-single-user desktop, not a security boundary.
-
-\paragraph{Priority inversion.} A throttled \textsc{Background} lock
-holder stalls a \textsc{Perceptible} waiter for up to the 50\,ms floor
-period; no dependency tracking is done. The dispatch path examines at
-most eight shared-queue candidates, so the floor is checked only for the
-eight oldest by vtime.
-
-\paragraph{Quantised detector.} The p95 the detector sees is a histogram
-bucket lower bound (0/100/250/500/1000/2000/4000/8000\,$\mu$s) and
-PRESSURE is entered when that bound is $\geq T_{hi}$, so a $T_{hi}$
-between two bounds behaves like the upper one (3000 behaves as 4000).
+its renderer PID was a stretch goal and was not done. Any process may open a PipeWire stream
+or sit in the focused window's tree, and the guard bounds the boost a
+cheater gains but not its budget exemption. A throttled
+\textsc{Background} lock holder stalls a \textsc{Perceptible} waiter
+for up to the 50\,ms floor period, and the dispatch path checks the
+floor only for the eight oldest shared-queue tasks by vtime.
 
 \paragraph{Scope of the evaluation.} One machine, one night, synthetic
 probes, 30\,s runs, the \texttt{powersave} governor, and
 \texttt{bpftrace} overhead in every number. \texttt{scx\_bpfland} and
 \texttt{scx\_lavd}, the schedulers closest to this one, were not
 measured, so the report cannot say whether explicit signals beat
-inferred ones. The focus signal was switched off during measurement, so
-the focus path is exercised only by the load test. The new defaults
-were chosen from this data and not confirmed on a fresh run, and a
-budget of 75\% was not run with the frame-like probe, the fairness
-workload or the lower load levels. The slice follow-up is three rounds. The frame-like probe reports
-percentiles and not missed deadlines. The Chrome result is six runs with no throughput measurement, the audio result is zero against a baseline of
-zero, and the guard test is one manual run of 60\,s per phase. The agent
-workload is one synthetic loop, and nothing here shows that real coding
-agents load a machine the same way.
-
-%-------------------------------------------------------------------------------
-\section{Related Work}
-%-------------------------------------------------------------------------------
-
-\texttt{scx\_bpfland}~\cite{bpfland} and \texttt{scx\_lavd}~\cite{lavd}
-infer interactivity from behaviour (voluntary context switches, latency
-criticality through wake chains); scx\_percept instead takes the
-desktop's own notion of what is being perceived and only becomes strict
-under measured pressure. \texttt{scx\_layered}~\cite{layered} lets an
-operator pin cgroups and comms to layers with explicit CPU shares; the
-budget here is similar in spirit but applied to a class computed from
-live signals rather than static configuration. Mainline offers two knobs. EEVDF lets a task request a shorter slice
-through \texttt{sched\_setattr}, which lowers its wakeup latency without
-changing its share, but something has to set it per task and reset it
-when focus moves. Cgroup \texttt{cpu.weight} can shrink the share of a
-background group, but it is static, applies whether or not the
-foreground is starving, and still needs an agent that sorts processes
-into groups as focus and audio change. Neither sees the foreground on its
-own. systemd does part of the sorting already, since it gives each
-application its own scope, and Section~\ref{sec:latency} shows that
-this is enough against steady load in another window. It does not
-separate a foreground task from background work started in the same
-scope, and it did not hold against bursts of short processes.
+inferred ones.
+The new defaults were chosen from this data and not confirmed on a
+fresh run, and a budget of 75\% was not run with the frame-like probe,
+the fairness workload or the lower load levels. Input-to-paint latency, which the proposal listed, was not
+measured, and memory headroom was not controlled. The agent workload is
+one synthetic loop, and nothing here shows that real coding agents load
+a machine the same way.
 
 %-------------------------------------------------------------------------------
 \section{Conclusion}
 %-------------------------------------------------------------------------------
 
-scx\_percept is a working \texttt{sched\_ext} scheduler that takes
-its notion of foreground from the desktop and becomes strict only under
-measured pressure. The overnight evaluation narrowed what it can claim.
-Against bursts of short processes it holds the foreground wake-to-run
-p99 at 33\,$\mu$s where the best stock mechanism, \texttt{SCHED\_IDLE},
-gives 220\,$\mu$s, and it costs the background 22 to 28\% of its
-throughput to do so. Against steady CPU load it is no better on wake-to-run latency than
-EEVDF with the foreground in its own cgroup, which a systemd desktop
-provides without being asked, though Chrome's share of frames longer
-than 33\,ms falls from 0.66 to 0.31\%. On an unsaturated machine it costs a
-little and gains nothing, and at its default 1\,ms slice it stretches a
-frame-like task's bursts three times more than \texttt{nice 19} does,
-which an 8\,ms slice fixes in a three-round follow-up. What the stock mechanisms
-do not do is decide which processes are background; the evaluation
-scripts did that by hand for every baseline, and that classification
-is the part of scx\_percept I would keep. The evaluation also changed
-two defaults: the 200\,ms exit hysteresis flapped and is now 500\,ms,
-and the 25\% budget gave away throughput for no latency and is now
-75\%. The next steps are to make the 8\,ms perceptible slice that removes the stretch the default
-once the guard and the floor are re-measured with it, record missed deadlines and not
-percentiles, measure \texttt{scx\_bpfland} and \texttt{scx\_lavd}, find
-the fixed 30\,$\mu$s on the wakeup path, and find out why a build in
-the focused window runs twelve times slower.
+Against bursts of short processes scx\_percept holds the foreground
+wake-to-run p99 at 33\,$\mu$s where the best stock mechanism,
+\texttt{SCHED\_IDLE}, gives 220\,$\mu$s, for 22 to 28\% of the
+background's throughput. Against steady CPU load it is no better on
+wake-to-run latency than EEVDF with the foreground in its own cgroup,, and on an
+unsaturated machine it costs a little and gains nothing. What the stock
+mechanisms do not do is decide which processes are background; the
+evaluation scripts did that by hand for every baseline, and that
+classification is the part of scx\_percept I would keep. Next I would make the 8\,ms slice the default once the guard and the
+floor are re-measured with it, measure \texttt{scx\_bpfland} and
+\texttt{scx\_lavd}, and find out why a build in the focused window runs
+twelve times slower.
+
+\paragraph{Demo and code.} Demo video: \todo{Zoom link}. Source, tests,
+evaluation scripts and raw results, with build and run steps in
+\texttt{notes/setup.md} and \texttt{eval/README.md}:
+\url{https://github.com/tarunvaid05/scx_percept}.
 
 \bibliographystyle{plain}
 \bibliography{\jobname}

@@ -89,7 +89,7 @@ with perceptible tasks getting a weight boost and a short slice. It measures how
 long perceptible tasks wait to run. If the 95th percentile of that wait passes
 two milliseconds for three windows in a row, it enters Pressure. In Pressure,
 perceptible tasks get their own queue that is served first, they preempt
-background work, and background work is limited to a quarter of the CPU, with a
+background work, and background work is limited to three quarters of the CPU, with a
 floor so nothing starves. It leaves Pressure only after the wait has stayed low
 for a while.
 
