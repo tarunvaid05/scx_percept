@@ -32,3 +32,11 @@ third_party/
 # eval outputs
 eval/results/
 __pycache__/
+# course paperwork, working notes and run logs: kept on disk, not in the repository
+/notes/
+/proposal/
+/progress/
+/reports/
+/research_notes/
+/project.pdf
+/docs/

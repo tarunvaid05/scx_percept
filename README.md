@@ -6,8 +6,7 @@ playing audio, and marks those process trees perceptible. The BPF scheduler is
 close to fair until perceptible tasks are measurably waiting, and then gives
 them a strict queue and holds background work to a CPU budget.
 
-The final report is `report/report.tex` (build it with `make -C report`). The
-course handout is summarised in `docs/course-project-spec.md`.
+The final report is `report/report.tex` (build it with `make -C report`).
 
 ## Requirements
 
@@ -88,7 +87,8 @@ and ranges from it without rerunning anything.
 | `src/signals.c`, `proctree.c`, `classmap.c` | focus and audio polling, process tree walk, class map writer |
 | `tests/` | unit tests |
 | `eval/` | probe, workloads, baselines, measurement and plotting scripts, results |
-| `docs/demo-video.md` | script for the demo video |
+| `spike/focus-dbus@cse506` | GNOME Shell extension that exports the focused PID |
+| `report/` | final report source and figures |
 
 ## Acknowledgements
 
