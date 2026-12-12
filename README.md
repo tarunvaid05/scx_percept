@@ -1,110 +1,99 @@
-# CSE 506: Operating Systems — Fall 2026
-## Project: Custom Linux Scheduler Using eBPF (v1.0)
+# scx_percept
 
-Individual project · 20% of course grade. Source: `project.pdf`.
+A `sched_ext` scheduler for a Linux desktop, written for CSE 506 (Fall 2026).
+A userspace daemon reads which window is focused and which processes are
+playing audio, and marks those process trees perceptible. The BPF scheduler is
+close to fair until perceptible tasks are measurably waiting, and then gives
+them a strict queue and holds background work to a CPU budget.
 
----
+The final report is `report/report.tex` (build it with `make -C report`). The
+course handout is summarised in `docs/course-project-spec.md`.
 
-## 1. Overview
+## Requirements
 
-Design, implement, demonstrate, and evaluate a custom Linux scheduler using **eBPF** and **sched_ext**. Focus is on understanding scheduling behavior and conducting meaningful experiments, not on coding difficulty.
+- A kernel with `CONFIG_SCHED_CLASS_EXT=y`. Developed on Ubuntu 24.04 with
+  kernel 7.0.0-43-generic, x86_64.
+- `bpftool`, and the packages `scripts/setup.sh` installs with apt: clang,
+  llvm, libelf, zlib, jansson, bpftrace, stress-ng, python3-matplotlib.
+- For the focus signal: GNOME Shell on Wayland. For the audio signal: PipeWire
+  (`pw-dump`). The scheduler runs without either, see `--no-focus`.
 
-- Must be completed **individually** (supersedes earlier announcement permitting groups of two).
-- AI-assisted implementation is allowed (see Section 5).
+## Setup and build
 
-## 2. Requirements
+```
+scripts/setup.sh     # apt packages, clones scx (headers) and libbpf v1.7.0 into third_party/
+make                 # build/scx_percept and build/fg_probe
+make test            # native unit tests, no root needed
+```
 
-| Phase | Requirement |
+`setup.sh` asks for sudo once for apt. The scx commit the code was built
+against is in `scripts/SCX_COMMIT`.
+
+Focus signal (optional): copy `spike/focus-dbus@cse506` to
+`~/.local/share/gnome-shell/extensions/`, log out and in, then run
+`gnome-extensions enable focus-dbus@cse506`.
+
+## Run
+
+```
+build/scx_percept --dry-run        # no BPF loaded: prints the focused PID and the perceptible set
+sudo build/scx_percept             # load the scheduler; Ctrl-C unloads it and returns every task to EEVDF
+cat /sys/kernel/sched_ext/state    # "enabled" while it is loaded
+```
+
+It prints one stats line per second and one `transition` line per change
+between NORMAL and PRESSURE. `build/scx_percept --help` lists the tuning flags.
+
+## Reproduce the results
+
+Everything under `eval/` runs as root, because bpftrace and loading a scheduler
+need it. `eval/README.md` describes the scripts and the CSV columns.
+
+One 30 s comparison on the saturated workload (the first block of Table 1):
+
+```
+sudo eval/run.sh eevdf   eval/workloads/stress.sh 1
+sudo eval/run.sh percept eval/workloads/stress.sh 1
+```
+
+Each call appends one row to `eval/results/<date>.csv`. Expect a p99 of a few
+milliseconds under EEVDF and about 33 microseconds under scx_percept.
+
+The full matrix in the report (79 configurations, ten rounds, about 8 hours,
+machine otherwise idle):
+
+```
+sudo ROUNDS=10 MAX_HOURS=10 scripts/run_gates.sh night
+python3 eval/night_summary.py eval/results/<date>-night.csv eval/results/<date>-night-env.csv
+```
+
+The other runs in the report:
+
+```
+sudo scripts/run_gates.sh chrome2      # Chrome frame times
+sudo NIGHT_MATRIX=eval/frame_matrix.txt NIGHT_LABEL=$(date +%F)-frame ROUNDS=3 MAX_HOURS=1 scripts/run_gates.sh night   # slice follow-up
+```
+
+The CSV files the report's numbers come from are in `eval/results/`. The night
+run is `2026-12-11-night.csv`, and the summary script above prints the medians
+and ranges from it without rerunning anything.
+
+## Layout
+
+| Path | Contents |
 |---|---|
-| **Design** | Propose a scheduling policy or a meaningful modification to an existing one; explain its goal and rationale. |
-| **Implement** | Build and run the policy with Linux `sched_ext`. |
-| **Evaluate** | Use suitable workloads and metrics; compare against at least one baseline (e.g., default Linux scheduler or an existing sched_ext scheduler). |
-| **Analyze** | Explain observed results, design trade-offs, and limitations. |
+| `src/scx_percept.bpf.c` | the BPF scheduler |
+| `src/scx_percept.c` | loader and daemon main loop |
+| `src/detector.h`, `budget.h`, `guard.h` | policy arithmetic, compiled into BPF and into the unit tests |
+| `src/signals.c`, `proctree.c`, `classmap.c` | focus and audio polling, process tree walk, class map writer |
+| `tests/` | unit tests |
+| `eval/` | probe, workloads, baselines, measurement and plotting scripts, results |
+| `docs/demo-video.md` | script for the demo video |
 
-> Running an unmodified example scheduler does **not** meet the project requirements.
+## Acknowledgements
 
-## 3. Deadlines and Grading
-
-| Deliverable | Due date | Grade | Limit |
-|---|---|---|---|
-| Proposal | Fri, Oct 30, 2026 | 1% | 2 pages max |
-| Progress Report | Fri, Nov 13, 2026 | 4% | 3 pages max |
-| Final Video Demo | Fri, Dec 11, 2026 | 5% | 5 minutes max |
-| Final Project Report | Fri, Dec 11, 2026 | 10% | 5 pages max |
-| **Total** | | **20%** | |
-
-## 4. Submission Format and Deliverables
-
-### Written submissions
-- Written in **LaTeX**, submitted as PDF.
-- Use the official **USENIX LaTeX template** with **OSDI '27** formatting requirements.
-- Standard two-column, 10-point, U.S.-letter format. Do not alter fonts, margins, or template to fit extra content.
-- Page limits **include** figures, tables, screenshots, and references.
-- Include your name; OSDI anonymization and review rules do not apply.
-
-### 4.1 Proposal — Oct 30 (1%)
-Less than 2 pages. Describe:
-- Motivation and scheduling problem.
-- Proposed policy or modification.
-- Evaluation plan: workloads, metrics, and baseline(s).
-- Expected outcomes and challenges.
-
-Implementation results are not required; the plan may evolve.
-
-### 4.2 Progress Report — Nov 13 (4%)
-At most 3 pages. Describe current design, implementation progress, challenges, preliminary results (if available), and remaining work.
-
-**Required screenshot:** show that your own work-in-progress eBPF-based scheduler has been added and executed successfully. A debug message from a scheduler callback is sufficient; the screenshot must clearly show evidence that the callback ran. A complete scheduler or performance evaluation is not required yet.
-
-### 4.3 Final Video Demo — Dec 11 (5%)
-Zoom recording, at most 5 minutes, showing:
-1. Brief, high-level description of the scheduling algorithm.
-2. The workload used in the demonstration.
-3. A working demo of the scheduler running the workload.
-
-Goal: show the scheduler works. No detailed code walkthrough or performance analysis needed (those belong in the report). Slides or code alone do not replace a running demo.
-
-Include an accessible Zoom recording link in the final report. Verify the instructor can view it without requesting permission.
-
-### 4.4 Final Project Report — Dec 11 (10%)
-At most 5 pages. Include:
-1. **Introduction:** problem, motivation, contributions.
-2. **Background:** relevant scheduling concepts and prior approaches.
-3. **Design and implementation:** policy, key decisions, technical details.
-4. **Evaluation:** setup, workloads, baselines, metrics, quantitative results.
-5. **Discussion:** explain results, trade-offs, limitations.
-6. **Conclusion and references.**
-
-Also:
-- Include the Zoom demo link.
-- Provide access to the implementation with build/run instructions sufficient to reproduce key results.
-
-Assessed chiefly on **technical and analytical depth**: explain *why* the scheduler behaves as observed, not just what the numbers show. Rigorous experiments and clear reasoning matter more than implementation complexity.
-
-## 5. AI Tools and Individual Work
-
-AI tools permitted for design, coding, debugging, and testing (e.g., ChatGPT, Claude, GitHub Copilot). Software development skill is not the primary grading criterion:
-- **Video (5%):** demonstrate a working scheduler.
-- **Final report (10%):** demonstrate technical understanding, sound evaluation, analytical insight.
-
-You must independently choose the project direction, verify the implementation, conduct and analyze experiments, and prepare deliverables. General discussion with classmates and use of public examples are allowed, but all submissions are individual. Acknowledge borrowed code and external sources; distinguish your contributions. You are responsible for understanding any AI-generated code and for the correctness of your results.
-
-> A simple, well-tested scheduler with insightful analysis may earn a stronger grade than a complex scheduler with weak evidence.
-
----
-
-## Local environment (checked 2026-10-27)
-
-| Item | Value |
-|---|---|
-| OS | Ubuntu 24.04.4 LTS |
-| Kernel | 7.0.0-38-generic |
-| `CONFIG_SCHED_CLASS_EXT` | `y` |
-| `CONFIG_DEBUG_INFO_BTF` | `y` |
-| `/sys/kernel/sched_ext/state` | `disabled` (no scx scheduler loaded; ready to attach) |
-| Root filesystem | ext4 on `/dev/sdb5` |
-| CPU | Intel i5-10400, 6 cores / 12 threads |
-| RAM | 15 GiB |
-| GPU | AMD Radeon RX 5600/5700 series (Navi 10) |
-| Tooling present | `bpftool` |
-| Tooling missing | `clang`, `scx` userspace schedulers (`scx_simple`, `scx_rusty`, …) |
+The code in `src/`, `tests/` and `eval/` was written for this project. It builds against the common headers and
+`vmlinux.h` from the [sched-ext/scx](https://github.com/sched-ext/scx)
+repository and links libbpf v1.7.0. The kernel's `scx_simple` and `scx_qmap`
+examples were used as reference for the callback structure. AI tools (Claude
+Code) were used for coding, testing and editing, as the course permits.
