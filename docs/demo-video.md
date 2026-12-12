@@ -61,6 +61,10 @@ Slide 1, the policy:
 
 Slide 2, results: `report/figs/latency_by_sched.png` on top,
 `report/figs/state_timeline.png` below.
+The top plot is the Dec 11 night run, ten runs per box, percept at the shipped
+defaults (`PLOT_PERCEPT_TAG=nlo50-b75 python3 eval/plot.py
+eval/results/2026-12-11-night.csv report/figs`); `eevdf-cg` is EEVDF with the
+probe in its own cgroup.
 
 ## Script
 

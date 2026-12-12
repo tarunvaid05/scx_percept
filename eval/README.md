@@ -42,6 +42,9 @@ Plots: `python3 eval/plot.py eval/results/<date>.csv figs/ [eval/results/logs/<d
 makes `latency_by_sched.png`, `tradeoff_<param>.png` per swept parameter and,
 with the log directory, `state_timeline.png` (NORMAL/PRESSURE over time, newest
 12 logs).
+`latency_by_sched.png` uses untagged rows; `PLOT_PERCEPT_TAG=nlo50-b75` takes
+the percept rows from that tag instead (the night matrix ran the shipped
+defaults under that tag), and EEVDF rows tagged `cg` appear as `eevdf-cg`.
 
 Workloads: `stress.sh` (2x nproc stress-ng), `build_loop.sh` (parallel cc of
 `src/*.c`), `agent_loop.sh` (bursts of short grep/sort processes), `fair.sh`

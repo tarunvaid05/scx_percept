@@ -2,7 +2,9 @@
 """eval/plot.py results.csv outdir/ [logdir/]
 
 Figures:
-  latency_by_sched.png   p95 per scheduler, one panel per workload (untagged rows)
+  latency_by_sched.png   p95 per scheduler, one panel per workload (untagged rows;
+                         PLOT_PERCEPT_TAG=<tag> takes the percept rows from that
+                         tag instead; EEVDF rows tagged "cg" show as eevdf-cg)
   tradeoff_<param>.png   p95 vs background throughput per sweep value (rows
                          tagged "param=value"), mean with std error bars
   state_timeline.png     with logdir/: NORMAL/PRESSURE over time, one row per
@@ -41,19 +43,41 @@ def mean_std(vals):
     return m, var ** 0.5
 
 
-def plot_latency(rows, outdir):
-    base = [r for r in rows if not r["tag"]]
-    if not base:
+def latency_series(rows, percept_tag=""):
+    """{workload: {label: [p95, ...]}} for the scheduler comparison.
+
+    Untagged rows of every scheduler, except that percept rows come from
+    percept_tag (the shipped configuration when the untagged rows were run with
+    older defaults). EEVDF rows tagged "cg" (probe in its own cgroup) appear as
+    "eevdf-cg". Workloads without a percept row are left out.
+    """
+    series = defaultdict(lambda: defaultdict(list))
+    for r in rows:
+        if r["sched"] == "percept":
+            if r["tag"] != percept_tag:
+                continue
+            label = "percept"
+        elif r["sched"] == "eevdf" and r["tag"] == "cg":
+            label = "eevdf-cg"
+        elif not r["tag"]:
+            label = r["sched"]
+        else:
+            continue
+        series[r["workload"]][label].append(r["p95"])
+    return {w: dict(sorted(s.items())) for w, s in sorted(series.items()) if "percept" in s}
+
+
+def plot_latency(rows, outdir, percept_tag=""):
+    series = latency_series(rows, percept_tag)
+    if not series:
         return None
-    workloads = sorted({r["workload"] for r in base})
-    scheds = sorted({r["sched"] for r in base})
-    fig, axes = plt.subplots(1, len(workloads), figsize=(4 * len(workloads), 4), squeeze=False)
-    for ax, w in zip(axes[0], workloads):
-        data = [[r["p95"] for r in base if r["workload"] == w and r["sched"] == s] for s in scheds]
-        ax.boxplot(data, labels=scheds)
+    fig, axes = plt.subplots(1, len(series), figsize=(4 * len(series), 4), squeeze=False)
+    for ax, (w, by_label) in zip(axes[0], series.items()):
+        ax.boxplot(list(by_label.values()), labels=list(by_label))
         ax.set_title(w)
         ax.set_ylabel("foreground p95 wait (us)")
         ax.set_yscale("log")
+        ax.tick_params(axis="x", labelrotation=30)
     fig.tight_layout()
     out = os.path.join(outdir, "latency_by_sched.png")
     fig.savefig(out, dpi=120)
@@ -137,7 +161,7 @@ def main():
     rows = load(sys.argv[1])
     os.makedirs(sys.argv[2], exist_ok=True)
     made = []
-    out = plot_latency(rows, sys.argv[2])
+    out = plot_latency(rows, sys.argv[2], os.environ.get("PLOT_PERCEPT_TAG", ""))
     if out:
         made.append(out)
     made += plot_tradeoffs(rows, sys.argv[2])

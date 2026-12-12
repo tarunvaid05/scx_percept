@@ -54,6 +54,33 @@ class PlotTest(unittest.TestCase):
             self.assertTrue(os.path.getsize(os.path.join(d, "state_timeline.png")) > 1000)
             self.assertIn("state_timeline.png", out.stdout)
 
+    def test_latency_series_uses_named_percept_tag_and_cgroup_baseline(self):
+        sys.path.insert(0, os.path.join(ROOT, "eval"))
+        import plot
+        def row(sched, workload, p95, tag):
+            return {"sched": sched, "workload": workload, "p95": p95, "tag": tag}
+        rows = [
+            row("eevdf", "stress", 3000.0, ""),
+            row("eevdf", "stress", 5.0, "cg"),
+            row("eevdf", "stress", 9.0, "cg-frame"),
+            row("nice19", "stress", 700.0, ""),
+            row("percept", "stress", 400.0, ""),
+            row("percept", "stress", 31.0, "nlo50-b75"),
+            row("percept", "stress", 32.0, "nlo50-b75"),
+            row("percept", "stress", 77.0, "nlo50-b50"),
+            row("eevdf", "fair", 100.0, ""),
+            row("percept", "fair", 50.0, ""),
+        ]
+        self.assertEqual(plot.latency_series(rows, "nlo50-b75"), {
+            "stress": {"eevdf": [3000.0], "eevdf-cg": [5.0], "nice19": [700.0],
+                       "percept": [31.0, 32.0]},
+        })
+        self.assertEqual(plot.latency_series(rows, ""), {
+            "fair": {"eevdf": [100.0], "percept": [50.0]},
+            "stress": {"eevdf": [3000.0], "eevdf-cg": [5.0], "nice19": [700.0],
+                       "percept": [400.0]},
+        })
+
 
 if __name__ == "__main__":
     unittest.main()
