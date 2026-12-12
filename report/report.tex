@@ -468,7 +468,10 @@ EEVDF (0.9982 to 0.9998 over ten runs) and is 1.0000 under scx\_percept
 in all twenty runs, so the budget and the floor do not favour one
 background tree over another. PipeWire recorded zero xruns for a
 Spotify stream in an unfocused window under every scheduler, EEVDF
-included, so there is nothing for scx\_percept to improve. Running
+included, so there is nothing for scx\_percept to improve. Spotify
+was also never \textsc{Perceptible} in these runs: its stream node
+carries no PID, and the daemon learned to read it from the stream's
+client only afterwards. Running
 without the INFRA allow-list (\texttt{-{}-no-infra-list}) changes
 neither latency nor throughput, so these measurements do not justify
 the allow-list.
