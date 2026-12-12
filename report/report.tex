@@ -618,12 +618,32 @@ always-\textsc{Perceptible} tasks as CPU-bound: \texttt{gnome-shell}
 \texttt{kcompactd0}. Overnight the counter reached 19 to 39 flag
 events per run with a 1\,ms perceptible slice and 0 to 5 with a 2\,ms
 slice, on every workload, and I did not record which tasks were
-flagged. The guard was not evaluated on its motivating case, a build
-started from the focused terminal: that needs a person at the keyboard
-moving focus between two windows, and I did not get to it. The unit
-tests cover the flag, the fork inheritance and the clearing rule, and
-nothing in this report shows that the guard does its job on a real
-build.
+flagged.
+
+I tested the motivating case once, by hand, with the shipped defaults:
+the build workload (six parallel compiles of the project's sources in
+a loop) for 60\,s in the focused terminal window, then for 60\,s in an
+unfocused one with Chrome focused. The first attempt exposed a bug.
+Started with \texttt{sudo}, the scheduler could not reach the desktop
+session bus, so it never learned which window was focused and treated
+every process as background. The focus and audio queries now run as
+the desktop user. The measured runs were not affected, since they
+disable focus tracking and mark the probe by PID.
+
+With that fixed, the guard does reach the compilers: the kernel trace
+names \texttt{cc1} and \texttt{as} among the tasks flagged during the
+focused build and never otherwise. The trace is incomplete (836 events
+recorded, more than 1000 counted), so I can give no rate. The result
+is still a loss. The focused build completed 11 iterations in 60\,s
+against 132 when unfocused, twelve times slower, and the detector sat
+in \textsc{Pressure} for the whole of both phases. I did not find the
+cause, and I ran no probe beside the build, so nothing here shows that
+another perceptible task is protected from a focused build. The
+counter is also of little use on a live desktop. With Chrome focused
+it rose by 575 in 60\,s, and the trace attributes almost all of that
+to Chrome's own threads; with the scheduler's terminal focused, the
+\texttt{gdbus} and \texttt{pw-dump} processes it starts every 100\,ms
+are flagged too. This is one run of each phase.
 
 %-------------------------------------------------------------------------------
 \section{Limitations}
@@ -663,7 +683,7 @@ were chosen from this data and not confirmed on a fresh run, and a
 budget of 75\% was not run with the frame-like probe, the fairness
 workload or the lower load levels. The slice follow-up is three rounds. The frame-like probe reports
 percentiles and not missed deadlines. The Chrome result is six runs with no throughput measurement, the audio result is zero against a baseline of
-zero, and the guard was not tested on a focused build. The agent
+zero, and the guard test is one manual run of 60\,s per phase. The agent
 workload is one synthetic loop, and nothing here shows that real coding
 agents load a machine the same way.
 
@@ -716,8 +736,8 @@ and the 25\% budget gave away throughput for no latency and is now
 75\%. The next steps are to make the 8\,ms perceptible slice that removes the stretch the default
 once the guard and the floor are re-measured with it, record missed deadlines and not
 percentiles, measure \texttt{scx\_bpfland} and \texttt{scx\_lavd}, find
-the fixed 30\,$\mu$s on the wakeup path, and test the guard on a
-focused build.
+the fixed 30\,$\mu$s on the wakeup path, and find out why a build in
+the focused window runs twelve times slower.
 
 \bibliographystyle{plain}
 \bibliography{\jobname}

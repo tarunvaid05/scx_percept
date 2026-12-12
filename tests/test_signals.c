@@ -86,8 +86,29 @@ static void test_pwdump_respects_max(void)
 	free(fx);
 }
 
+static void test_signals_cmd(void)
+{
+	char b[512], small[16];
+
+	/* not root: run as the caller */
+	CHECK(signals_cmd(b, sizeof(b), "/usr/bin/x y", 1000, "1000", "1000") == 0);
+	CHECK(strcmp(b, "/usr/bin/timeout 2 /usr/bin/x y 2>/dev/null") == 0);
+	/* root under sudo: drop to the desktop user and name its session */
+	CHECK(signals_cmd(b, sizeof(b), "/usr/bin/x y", 0, "1000", "1001") == 0);
+	CHECK(strstr(b, "setpriv --reuid=1000 --regid=1001 --init-groups ") != NULL);
+	CHECK(strstr(b, "XDG_RUNTIME_DIR=/run/user/1000 ") != NULL);
+	CHECK(strstr(b, "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /usr/bin/x y 2>") != NULL);
+	/* root without usable ids: unchanged, never interpolate junk */
+	CHECK(signals_cmd(b, sizeof(b), "/usr/bin/x", 0, NULL, NULL) == 0 && !strstr(b, "setpriv"));
+	CHECK(signals_cmd(b, sizeof(b), "/usr/bin/x", 0, "1000; rm -rf /", "1000") == 0 && !strstr(b, "rm"));
+	CHECK(signals_cmd(b, sizeof(b), "/usr/bin/x", 0, "0", "0") == 0 && !strstr(b, "setpriv"));
+	CHECK(signals_cmd(b, sizeof(b), "/usr/bin/x", 0, "", "1000") == 0 && !strstr(b, "setpriv"));
+	CHECK(signals_cmd(small, sizeof(small), "/usr/bin/x", 1000, NULL, NULL) == -1);
+}
+
 int main(void)
 {
+	test_signals_cmd();
 	test_focus_parse();
 	test_pwdump_two_streams();
 	test_pwdump_empty();

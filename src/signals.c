@@ -3,12 +3,57 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <unistd.h>
 #include <jansson.h>
 #include "signals.h"
 
-#define FOCUS_CMD "/usr/bin/timeout 2 /usr/bin/gdbus call --session --dest org.gnome.Shell " \
-		  "--object-path /org/cse506/Focus --method org.cse506.Focus.GetFocused 2>/dev/null"
-#define AUDIO_CMD "/usr/bin/timeout 2 /usr/bin/pw-dump 2>/dev/null"
+#define FOCUS_ARGS "/usr/bin/gdbus call --session --dest org.gnome.Shell " \
+		   "--object-path /org/cse506/Focus --method org.cse506.Focus.GetFocused"
+#define AUDIO_ARGS "/usr/bin/pw-dump"
+
+/* A decimal id with nothing else in it: the value goes into a shell command. */
+static int parse_id(const char *s, long *out)
+{
+	char *end;
+	long v;
+
+	if (!s || !isdigit((unsigned char)*s))
+		return -1;
+	v = strtol(s, &end, 10);
+	if (*end != '\0' || v <= 0 || v > 0x7fffffffL)
+		return -1;
+	*out = v;
+	return 0;
+}
+
+int signals_cmd(char *buf, size_t len, const char *args, uid_t euid,
+		const char *sudo_uid, const char *sudo_gid)
+{
+	long uid, gid;
+	int n;
+
+	if (euid == 0 && parse_id(sudo_uid, &uid) == 0 && parse_id(sudo_gid, &gid) == 0)
+		n = snprintf(buf, len,
+			     "/usr/bin/timeout 2 /usr/bin/setpriv --reuid=%ld --regid=%ld --init-groups "
+			     "/usr/bin/env XDG_RUNTIME_DIR=/run/user/%ld "
+			     "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%ld/bus %s 2>/dev/null",
+			     uid, gid, uid, uid, args);
+	else
+		n = snprintf(buf, len, "/usr/bin/timeout 2 %s 2>/dev/null", args);
+	return n > 0 && (size_t)n < len ? 0 : -1;
+}
+
+/* Run @args against the desktop session and capture its output. */
+static char *run_capture(const char *cmd);
+static char *run_session(const char *args)
+{
+	char cmd[512];
+
+	if (signals_cmd(cmd, sizeof(cmd), args, geteuid(),
+			getenv("SUDO_UID"), getenv("SUDO_GID")))
+		return NULL;
+	return run_capture(cmd);
+}
 
 int focus_parse(const char *gdbus_out, pid_t *pid)
 {
@@ -68,7 +113,7 @@ static char *run_capture(const char *cmd)
 
 pid_t focus_poll(void)
 {
-	char *out = run_capture(FOCUS_CMD);
+	char *out = run_session(FOCUS_ARGS);
 	pid_t pid;
 	int ret;
 
@@ -144,7 +189,7 @@ int audio_parse(const char *json, pid_t *out, int max)
 
 int audio_poll(pid_t *out, int max)
 {
-	char *json = run_capture(AUDIO_CMD);
+	char *json = run_session(AUDIO_ARGS);
 	int n;
 
 	if (!json)

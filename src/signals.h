@@ -12,6 +12,16 @@
  */
 int focus_parse(const char *gdbus_out, pid_t *pid);
 
+/*
+ * Build the shell command that runs @args against the desktop session.
+ * The session bus and PipeWire refuse root, so when @euid is 0 and
+ * @sudo_uid/@sudo_gid (the SUDO_UID/SUDO_GID values) are plain decimal ids
+ * the command drops to that user and points at /run/user/<uid>; otherwise
+ * @args runs as the caller. Returns 0, or -1 if @buf is too small.
+ */
+int signals_cmd(char *buf, size_t len, const char *args, uid_t euid,
+		const char *sudo_uid, const char *sudo_gid);
+
 /* Runs gdbus; returns the focused PID, or -1 if none / unavailable. */
 pid_t focus_poll(void);
 
