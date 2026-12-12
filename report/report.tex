@@ -528,8 +528,9 @@ floor only for the eight oldest shared-queue tasks by vtime.
 probes, 30\,s runs, the \texttt{powersave} governor, and
 \texttt{bpftrace} overhead in every number. \texttt{scx\_bpfland} and
 \texttt{scx\_lavd}, the schedulers closest to this one, were not
-measured, so the report cannot say whether explicit signals beat
-inferred ones.
+measured, since \texttt{scx\_bpfland} did not build with this
+machine's clang~18, so the report cannot say whether explicit signals
+beat inferred ones.
 The new defaults were chosen from this data and not confirmed on a
 fresh run, and a budget of 75\% was not run with the frame-like probe,
 the fairness workload or the lower load levels. Input-to-paint latency, which the proposal listed, was not
@@ -551,8 +552,7 @@ mechanisms do not do is decide which processes are background; the
 evaluation scripts did that by hand for every baseline, and that
 classification is the part of scx\_percept I would keep. Next I would make the 8\,ms slice the default once the guard and the
 floor are re-measured with it, measure \texttt{scx\_bpfland} and
-\texttt{scx\_lavd}, and find out why a build in the focused window runs
-twelve times slower.
+\texttt{scx\_lavd}, and find out why a focused build is twelve times slower.
 
 \paragraph{Demo and code.} {\raggedright Demo video:
 \url{https://stonybrook.zoom.us/rec/share/6SEXSvAXNGrdGi-G0JLYZlEddFZoApofSPNx5SXTYYdpEKuUT_Gxg4Pl30L_Qiuz.zmZrihFemiwJ27YR}\\
