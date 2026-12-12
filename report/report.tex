@@ -545,7 +545,7 @@ Against bursts of short processes scx\_percept holds the foreground
 wake-to-run p99 at 33\,$\mu$s where the best stock mechanism,
 \texttt{SCHED\_IDLE}, gives 220\,$\mu$s, for 22 to 28\% of the
 background's throughput. Against steady CPU load it is no better on
-wake-to-run latency than EEVDF with the foreground in its own cgroup,, and on an
+wake-to-run latency than EEVDF with the foreground in its own cgroup, and on an
 unsaturated machine it costs a little and gains nothing. What the stock
 mechanisms do not do is decide which processes are background; the
 evaluation scripts did that by hand for every baseline, and that
@@ -554,10 +554,8 @@ floor are re-measured with it, measure \texttt{scx\_bpfland} and
 \texttt{scx\_lavd}, and find out why a build in the focused window runs
 twelve times slower.
 
-\paragraph{Demo and code.} Demo video: \url{https://stonybrook.zoom.us/rec/share/6SEXSvAXNGrdGi-G0JLYZlEddFZoApofSPNx5SXTYYdpEKuUT_Gxg4Pl30L_Qiuz.zmZrihFemiwJ27YR}. Source, tests,
-evaluation scripts and result files, with build and run steps in
-\texttt{README.md}:
-\url{https://github.com/tarunvaid05/scx_percept}.
+\paragraph{Demo and code.} Demo video: \url{https://stonybrook.zoom.us/rec/share/6SEXSvAXNGrdGi-G0JLYZlEddFZoApofSPNx5SXTYYdpEKuUT_Gxg4Pl30L_Qiuz.zmZrihFemiwJ27YR}. Code, results and
+build steps: \url{https://github.com/tarunvaid05/scx_percept}.
 
 \bibliographystyle{plain}
 \bibliography{\jobname}
