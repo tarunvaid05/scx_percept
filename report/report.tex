@@ -469,9 +469,10 @@ EEVDF (0.9982 to 0.9998 over ten runs) and is 1.0000 under scx\_percept
 in all twenty runs, so the budget and the floor do not favour one
 background tree over another. PipeWire recorded zero xruns for a
 Spotify stream in an unfocused window under every scheduler, EEVDF
-included, so the audio test is inconclusive. The daemon now
-classifies Spotify from its stream's client, a fix made after these
-runs. Running
+included, so the audio test is inconclusive. The signal itself
+works: the daemon classifies Zoom from its stream and, since a fix made
+after these runs, Spotify from its stream's client, and unit tests
+cover both. Running
 without the INFRA allow-list (\texttt{-{}-no-infra-list}) changes
 neither latency nor throughput, so these measurements do not justify
 the allow-list.
