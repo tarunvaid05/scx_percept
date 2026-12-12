@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/run_gates.sh [STAGE...]   -- run as: sudo scripts/run_gates.sh
 # Every remaining measurement that needs root, in order. Each stage appends to
-# docs/progress/<date>-gates.log and the usual eval/results files; a failing
+# eval/results/<date>-gates.log and the usual eval/results files; a failing
 # stage stops the script so it can be re-run from that stage by name.
 #
 # Stages (default: all, in this order):
@@ -48,7 +48,8 @@ if [ -z "${SCX_INHIBITED:-}" ] && systemd-inhibit --what=sleep:idle:handle-lid-s
   exec systemd-inhibit --what=sleep:idle:handle-lid-switch --who=run_gates --why="scheduler measurements" \
     env SCX_INHIBITED=1 "$0" "$@"
 fi
-LOG="$ROOT/docs/progress/$SCX_EVAL_DATE-gates.log"
+mkdir -p "$ROOT/eval/results"
+LOG="$ROOT/eval/results/$SCX_EVAL_DATE-gates.log"
 say() { echo "[$(date +%H:%M:%S)] $*" | tee -a "$LOG"; }
 need_disabled() {
   [ "$(cat /sys/kernel/sched_ext/state)" = disabled ] || { say "a sched_ext scheduler is loaded; stop it first"; exit 1; }

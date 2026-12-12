@@ -1,20 +1,4 @@
 # LaTeX build
-proposal/*.aux
-proposal/*.bbl
-proposal/*.blg
-proposal/*.fdb_latexmk
-proposal/*.fls
-proposal/*.log
-proposal/*.out
-proposal/*.bib
-progress/*.aux
-progress/*.bbl
-progress/*.blg
-progress/*.fdb_latexmk
-progress/*.fls
-progress/*.log
-progress/*.out
-progress/*.bib
 report/*.aux
 report/*.bbl
 report/*.blg
