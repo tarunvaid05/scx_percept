@@ -1,6 +1,6 @@
 # scx_percept
 
-A `sched_ext` scheduler for a Linux desktop, written for CSE 506 (Fall 2026).
+A `sched_ext` scheduler for a Linux desktop, written for Graduate Operating Systems (CSE 506 - Fall 2026).
 A userspace daemon reads which window is focused and which processes are
 playing audio, and marks those process trees perceptible. The BPF scheduler is
 close to fair until perceptible tasks are measurably waiting, and then gives
