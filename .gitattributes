@@ -1,0 +1,5 @@
+# Keep reports and templates out of GitHub language statistics
+proposal/** linguist-documentation
+progress/** linguist-documentation
+report/** linguist-documentation
+*.sty linguist-vendored
