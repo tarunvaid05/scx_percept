@@ -351,7 +351,8 @@ workers half the CPUs are idle and EEVDF's p99 is 5\,$\mu$s.
 scx\_percept still enters \textsc{Pressure} once and stays there for
 the rest of the run, which costs 10\% of the throughput and raises the
 p99 to 34\,$\mu$s. The scheduler was meant to stay out of the way when
-the foreground is healthy, and at half load it does not.
+the foreground is healthy, and at half load it does not; the right
+exit condition is still to be found.
 
 \subsection{A frame-like foreground task}
 \label{sec:frame}
@@ -468,10 +469,9 @@ EEVDF (0.9982 to 0.9998 over ten runs) and is 1.0000 under scx\_percept
 in all twenty runs, so the budget and the floor do not favour one
 background tree over another. PipeWire recorded zero xruns for a
 Spotify stream in an unfocused window under every scheduler, EEVDF
-included, so there is nothing for scx\_percept to improve. Spotify
-was also never \textsc{Perceptible} in these runs: its stream node
-carries no PID, and the daemon learned to read it from the stream's
-client only afterwards. Running
+included, so the audio test is inconclusive. The daemon now
+classifies Spotify from its stream's client, a fix made after these
+runs. Running
 without the INFRA allow-list (\texttt{-{}-no-infra-list}) changes
 neither latency nor throughput, so these measurements do not justify
 the allow-list.
