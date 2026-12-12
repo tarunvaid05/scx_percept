@@ -248,7 +248,7 @@ in another. In every other configuration the probe and the workload
 share one cgroup, which is the case of a foreground task and a build
 started from the same terminal.
 
-The numbers come from one unattended run on the night of December~11:
+The numbers come from one unattended run in the early hours of December~11:
 79 configurations, each run for 30\,s per round in a fresh random
 order, for ten rounds over 7.7 hours. Tables give the median of the ten
 runs. Package temperature stayed between 32 and 53\,$^\circ$C with no
@@ -402,7 +402,7 @@ make.
 The cause is the 1\,ms slice for \textsc{Perceptible} tasks. A 4\,ms
 burst uses up its slice three times, and each time the probe goes back
 through the queue; the preemption kick fires on wakeup and not on this
-path. A follow-up run on the afternoon of December~11 (three rounds) (22
+path. A follow-up run on the afternoon of December~11 (22
 configurations, three rounds, same method) varied the slice. On stress
 at a budget of 50\% the p99 stretch is 7.7\,ms with a 1\,ms slice, 7.0
 with 2\,ms, 0.8 with 4\,ms and zero in all three runs with 8\,ms; on
