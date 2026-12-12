@@ -527,16 +527,16 @@ floor only for the eight oldest shared-queue tasks by vtime.
 \paragraph{Scope of the evaluation.} One machine, one night, synthetic
 probes, 30\,s runs, the \texttt{powersave} governor, and
 \texttt{bpftrace} overhead in every number. \texttt{scx\_bpfland} and
-\texttt{scx\_lavd}, the schedulers closest to this one, were not
-measured, since \texttt{scx\_bpfland} did not build with this
-machine's clang~18, so the report cannot say whether explicit signals
+\texttt{scx\_lavd}, the closest schedulers, were not measured:
+\texttt{scx\_bpfland} did not build with this machine's clang~18. The
+four EEVDF baselines still show what
+scx\_percept adds over stock Linux, but not whether explicit signals
 beat inferred ones.
 The new defaults were chosen from this data and not confirmed on a
 fresh run, and a budget of 75\% was not run with the frame-like probe,
 the fairness workload or the lower load levels. Input-to-paint latency, which the proposal listed, was not
 measured, and memory headroom was not controlled. The agent workload is
-one synthetic loop, and nothing here shows that real coding agents load
-a machine the same way.
+one synthetic loop, and real coding agents may differ.
 
 %-------------------------------------------------------------------------------
 \section{Conclusion}
