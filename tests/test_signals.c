@@ -57,6 +57,21 @@ static void test_pwdump_two_streams(void)
 	free(fx);
 }
 
+/* Spotify: the running stream node has no pid, only client.id; the pid is on
+ * the Client object, which pw-dump may list after the node. */
+static void test_pwdump_pid_from_client(void)
+{
+	pid_t out[8];
+	char *fx = slurp("tests/fixtures/pw-dump-client-pid.json");
+	int n = audio_parse(fx, out, 8);
+
+	CHECK(n == 2);
+	CHECK(contains(out, n, 500308));	/* pid on the node itself */
+	CHECK(contains(out, n, 578531));	/* pid on the node's client */
+	CHECK(!contains(out, n, 7777));		/* client of an idle stream */
+	free(fx);
+}
+
 static void test_pwdump_empty(void)
 {
 	pid_t out[8];
@@ -111,6 +126,7 @@ int main(void)
 	test_signals_cmd();
 	test_focus_parse();
 	test_pwdump_two_streams();
+	test_pwdump_pid_from_client();
 	test_pwdump_empty();
 	test_pwdump_parse_garbage();
 	test_pwdump_respects_max();

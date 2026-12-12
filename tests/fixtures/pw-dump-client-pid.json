@@ -1,0 +1,84 @@
+[
+  {
+    "id": 118,
+    "type": "PipeWire:Interface:Client",
+    "info": {
+      "props": {
+        "application.name": "ZOOM VoiceEngine",
+        "application.process.id": 500308,
+        "pipewire.sec.pid": 2044
+      }
+    }
+  },
+  {
+    "id": 65,
+    "type": "PipeWire:Interface:Node",
+    "info": {
+      "state": "running",
+      "props": {
+        "application.name": "ZOOM VoiceEngine",
+        "application.process.id": 500308,
+        "client.id": 118,
+        "media.class": "Stream/Output/Audio"
+      }
+    }
+  },
+  {
+    "id": 116,
+    "type": "PipeWire:Interface:Node",
+    "info": {
+      "state": "running",
+      "props": {
+        "application.name": "Spotify",
+        "client.id": 115,
+        "media.class": "Stream/Output/Audio"
+      }
+    }
+  },
+  {
+    "id": 115,
+    "type": "PipeWire:Interface:Client",
+    "info": {
+      "props": {
+        "application.name": "Spotify",
+        "application.process.id": 578531,
+        "media.class": "Stream/Output/Audio",
+        "pipewire.sec.pid": 578531
+      }
+    }
+  },
+  {
+    "id": 201,
+    "type": "PipeWire:Interface:Node",
+    "info": {
+      "state": "running",
+      "props": {
+        "application.name": "orphan",
+        "client.id": 999,
+        "media.class": "Stream/Output/Audio"
+      }
+    }
+  },
+  {
+    "id": 203,
+    "type": "PipeWire:Interface:Node",
+    "info": {
+      "state": "idle",
+      "props": {
+        "application.name": "paused player",
+        "client.id": 204,
+        "media.class": "Stream/Output/Audio"
+      }
+    }
+  },
+  {
+    "id": 204,
+    "type": "PipeWire:Interface:Client",
+    "info": {
+      "props": {
+        "application.name": "paused player",
+        "application.process.id": 7777
+      }
+    }
+  }
+]

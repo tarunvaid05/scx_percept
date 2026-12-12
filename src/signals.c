@@ -132,6 +132,45 @@ static int has_pid(const pid_t *out, int n, pid_t pid)
 	return 0;
 }
 
+/* application.process.id of a pw-dump props object, as number or string; 0 if absent. */
+static long props_pid(json_t *props)
+{
+	json_t *jpid = json_object_get(props, "application.process.id");
+
+	if (json_is_integer(jpid))
+		return (long)json_integer_value(jpid);
+	if (json_is_string(jpid))
+		return strtol(json_string_value(jpid), NULL, 10);
+	return 0;
+}
+
+/*
+ * Pid of the object whose id is client_id. Some applications (Spotify) put no
+ * pid on the stream node; it is only on the Client object the node names.
+ */
+static long client_pid(json_t *root, json_t *client_id)
+{
+	json_t *obj;
+	size_t idx;
+
+	if (!json_is_integer(client_id))
+		return 0;
+	json_array_foreach(root, idx, obj) {
+		json_t *id, *info;
+
+		if (!json_is_object(obj))
+			continue;
+		id = json_object_get(obj, "id");
+		if (!json_is_integer(id) || !json_equal(id, client_id))
+			continue;
+		info = json_object_get(obj, "info");
+		if (!json_is_object(info))
+			return 0;
+		return props_pid(json_object_get(info, "props"));
+	}
+	return 0;
+}
+
 int audio_parse(const char *json, pid_t *out, int max)
 {
 	json_t *root, *node;
@@ -149,7 +188,7 @@ int audio_parse(const char *json, pid_t *out, int max)
 		return 0;
 	}
 	json_array_foreach(root, idx, node) {
-		json_t *info, *props, *state, *mclass, *jpid;
+		json_t *info, *props, *state, *mclass;
 		const char *s;
 		long pid;
 
@@ -170,13 +209,9 @@ int audio_parse(const char *json, pid_t *out, int max)
 		s = json_string_value(mclass);
 		if (strncmp(s, "Stream/Output/Audio", strlen("Stream/Output/Audio")))
 			continue;
-		jpid = json_object_get(props, "application.process.id");
-		if (json_is_integer(jpid))
-			pid = (long)json_integer_value(jpid);
-		else if (json_is_string(jpid))
-			pid = strtol(json_string_value(jpid), NULL, 10);
-		else
-			continue;
+		pid = props_pid(props);
+		if (pid <= 0)
+			pid = client_pid(root, json_object_get(props, "client.id"));
 		if (pid <= 0 || has_pid(out, n, (pid_t)pid))
 			continue;
 		out[n++] = (pid_t)pid;
